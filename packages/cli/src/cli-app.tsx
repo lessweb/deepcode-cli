@@ -2,11 +2,16 @@ import { render } from "ink";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { setShellIfWindows, getProjectCode, resolveCurrentSettings } from "@vegamo/deepcode-core";
+import {
+  setShellIfWindows,
+  getProjectCode,
+  resolveCurrentSettings,
+  ensureUserSettingsFile,
+} from "@vegamo/deepcode-core";
 import { checkForNpmUpdate, promptForPendingUpdate } from "./common/update-check";
 import { AppContainer } from "./ui";
 import type { ParsedCliArgs } from "./cli-args";
-import { writeStderrLine } from "./utils/stdio-helpers";
+import { writeStderrLine, writeStdoutLine } from "./utils/stdio-helpers";
 import type { PackageJson } from "./utils/package";
 import { CLI_VERSION } from "./generated/git-commit";
 import { runExecMode } from "./exec-runner";
@@ -87,6 +92,24 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
   if (!process.stdin.isTTY) {
     writeStderrLine("deepcode requires an interactive terminal (TTY). Re-run from a real terminal session.\n");
     process.exit(1);
+  }
+
+  // Scaffold the user settings file on first run so a fresh install has a
+  // config file to edit instead of failing with "API key not found" and
+  // forcing the user to create ~/.deepcode/settings.json by hand.
+  if (settingsFile === undefined) {
+    try {
+      const { path: settingsPath, created } = ensureUserSettingsFile();
+      if (created) {
+        writeStdoutLine(
+          `Created a default settings file at ${settingsPath}.\n` +
+            "Set your API_KEY there (and adjust BASE_URL / MODEL if needed) before running tasks.\n"
+        );
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      writeStderrLine(`deepcode: could not initialize settings file: ${message}\n`);
+    }
   }
 
   // Validate --resume <sessionId> before entering TUI

@@ -20,6 +20,8 @@ export {
   readDeepcodePlusSettings,
   getDefaultContextWindow,
   getDefaultAutoCompactWindow,
+  buildDefaultSettings,
+  ensureUserSettingsFile,
   DEFAULT_MODEL,
   DEFAULT_BASE_URL,
   DEFAULT_FILES_API_TIMEOUT_MS,
