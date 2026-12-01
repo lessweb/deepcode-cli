@@ -250,6 +250,51 @@ for (const lateEvent of ["close", "exit", "none"]) {
   });
 }
 
+test("Bash strips the cwd marker when command output has no trailing newline", async () => {
+  const workspace = createTempWorkspace();
+  const result = await handleBashTool({ command: "printf 'x'" }, createContext("bash-no-trailing-newline", workspace));
+  assert.equal(result.ok, true);
+  assert.equal(result.output, "x");
+  assert.doesNotMatch(result.output ?? "", /__DEEPCODE_PWD__/);
+  assert.equal(fs.realpathSync.native(String(result.metadata?.cwd)), fs.realpathSync.native(workspace));
+
+  const multiline = await handleBashTool(
+    { command: "printf 'a\\nb'" },
+    createContext("bash-no-newline-multi", workspace)
+  );
+  assert.equal(multiline.output, "a\nb");
+});
+
+test("Bash keeps trailing newline and cwd tracking for output that ends with a newline", async () => {
+  const workspace = createTempWorkspace();
+  const result = await handleBashTool({ command: "printf 'x\\n'" }, createContext("bash-trailing-newline", workspace));
+  assert.equal(result.ok, true);
+  assert.equal(result.output, "x\n");
+  assert.equal(fs.realpathSync.native(String(result.metadata?.cwd)), fs.realpathSync.native(workspace));
+});
+
+test(
+  "Bash does not expose the cwd marker in the command line of the shell",
+  { skip: process.platform === "win32" },
+  async () => {
+    const workspace = createTempWorkspace();
+    const subdir = path.join(workspace, "sub");
+    fs.mkdirSync(subdir);
+    await handleBashTool({ command: "cd sub" }, createContext("bash-marker-argv", workspace));
+
+    // The command prints the shell's own command line and exits before the real marker is written.
+    const result = await handleBashTool(
+      { command: "ps -o args= -p $$; exit 3" },
+      createContext("bash-marker-argv", workspace)
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.output ?? "", /exit \$__DEEPCODE_STATUS__/);
+
+    const next = await handleBashTool({ command: "pwd" }, createContext("bash-marker-argv", workspace));
+    assert.equal(fs.realpathSync.native((next.output ?? "").trim()), fs.realpathSync.native(subdir));
+  }
+);
+
 for (const replacement of ["deleted", "file"]) {
   test(`Bash falls back when cached cwd is ${replacement}`, async () => {
     const workspace = createTempWorkspace();

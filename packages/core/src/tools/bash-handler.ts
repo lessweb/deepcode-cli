@@ -20,6 +20,8 @@ const MAX_OUTPUT_CHARS = 30000;
 const MAX_CAPTURE_CHARS = 10 * 1024 * 1024;
 const BACKGROUND_OUTPUT_DIR = path.join(os.tmpdir(), "deepcode-background");
 const TRAILING_BACKGROUND_OPERATOR_PATTERN = /(^|[^\\&])\s*&\s*$/;
+const MARKER_PREFIX = "__DEEPCODE_PWD__";
+const MARKER_SUFFIX = "__";
 const sessionWorkingDirs = new Map<string, string>();
 // Process completion and output EOF are separate: descendants may retain pipes.
 // Bound output draining after exit, and completion after a timeout kill attempt.
@@ -146,7 +148,7 @@ function buildShellCommand(command: string): {
   marker: string;
 } {
   const shellPath = resolveShellPath();
-  const marker = buildMarker();
+  const { marker, token } = buildMarker();
   const initCommand = buildShellInitCommand(shellPath);
   const disableExtglobCommand = buildDisableExtglobCommand(shellPath);
   const normalizedCommand = rewriteWindowsNullRedirect(command);
@@ -163,7 +165,8 @@ function buildShellCommand(command: string): {
   wrappedParts.push(
     normalizedCommand,
     "__DEEPCODE_STATUS__=$?",
-    `printf '%s%s\\n' "${marker}" ${cwdExpression}`,
+    // The token is passed as a separate argument so the full marker never appears in the command text (argv, `set -x`).
+    `printf '${MARKER_PREFIX}%s${MARKER_SUFFIX}%s\\n' "${token}" ${cwdExpression}`,
     "exit $__DEEPCODE_STATUS__"
   );
   const wrappedCommand = `{ ${wrappedParts.join("; ")}; } < /dev/null`;
@@ -504,9 +507,9 @@ function appendChunk(existing: string, chunk: string | Buffer): string {
   return `${existing}${text.slice(0, remaining)}`;
 }
 
-function buildMarker(): string {
+function buildMarker(): { marker: string; token: string } {
   const token = Math.random().toString(36).slice(2);
-  return `__DEEPCODE_PWD__${token}__`;
+  return { marker: `${MARKER_PREFIX}${token}${MARKER_SUFFIX}`, token };
 }
 
 function buildToolCommandResult(
@@ -546,9 +549,13 @@ function stripMarker(stdout: string, marker: string): { output: string; cwd: str
 
   const lines = stdout.split(/\r?\n/);
   let markerIndex = -1;
+  let markerAt = -1;
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    if (lines[i].startsWith(marker)) {
+    // The marker is not at the start of its line when the command output has no trailing newline.
+    const at = lines[i].lastIndexOf(marker);
+    if (at !== -1) {
       markerIndex = i;
+      markerAt = at;
       break;
     }
   }
@@ -558,9 +565,18 @@ function stripMarker(stdout: string, marker: string): { output: string; cwd: str
   }
 
   const markerLine = lines[markerIndex];
-  const shellCwd = markerLine.slice(marker.length).trim();
+  const shellCwd = markerLine.slice(markerAt + marker.length).trim();
   const cwd = shellCwd ? toNativeCwd(shellCwd) : null;
-  lines.splice(markerIndex, 1);
+  const leadingText = markerLine.slice(0, markerAt);
+  if (leadingText) {
+    // Keep the unterminated output as the command printed it, without the marker's own line break.
+    lines[markerIndex] = leadingText;
+    if (markerIndex === lines.length - 2 && lines[lines.length - 1] === "") {
+      lines.pop();
+    }
+  } else {
+    lines.splice(markerIndex, 1);
+  }
   return { output: lines.join("\n"), cwd };
 }
 
