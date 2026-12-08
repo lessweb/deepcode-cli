@@ -7,8 +7,11 @@ Deep Code includes a fine-grained permission control mechanism. Before the AI as
 Each time the AI assistant invokes a tool, the system automatically analyzes the **permission scopes** involved and makes a decision based on the permission configuration in `settings.json`. For operations requiring user confirmation, an interactive prompt appears in the terminal with the following choices:
 
 - **Yes** — Allow this one time only
-- **Yes, and always allow** — Allow this time and persistently save the scope to the project configuration so future calls skip the prompt
+- **Yes, during this session** — Allow this scope for the current run of the session. Available for known scopes, including in Plan Mode.
+- **Yes, and always allow** — Allow this time and save the scope to the project configuration so future calls skip the prompt. Available for known scopes outside Plan Mode.
 - **No** — Deny this operation
+
+When prompted for an `unknown` scope, the only choices are **Yes** and **No**.
 
 ## Permission Scopes
 
@@ -107,3 +110,9 @@ When you select "Yes, and always allow" in a permission prompt, the correspondin
 - Duplicate scopes are not written again
 
 This means subsequent calls involving the same scope will no longer prompt for confirmation.
+
+## Session Grants
+
+Choosing **Yes, during this session** stores the granted scope in memory for that session. It stays active if you switch away and back while Deep Code is running. New and forked sessions start with no session grants, as does a session restored after a restart. The grant is kept out of `settings.json`.
+
+The granted scope no longer prompts during that session, even if `ask` or Plan Mode would normally prompt for it. An explicit `deny` still blocks the operation. Unknown and other ungranted scopes continue to follow the normal permission rules.
