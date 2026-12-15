@@ -68,6 +68,7 @@ import {
 import type { InputKey } from "../hooks";
 import { useHiddenTerminalCursor, useTerminalExtendedKeys, useBracketedPaste } from "../hooks";
 import SlashCommandMenu, { isSkillSelected } from "./SlashCommandMenu";
+import { ShortcutsPanel } from "./ShortcutsPanel";
 import {
   readPermissionSettingsEdit,
   type ModelConfigSelection,
@@ -141,6 +142,21 @@ type Props = {
 const PROMPT_PREFIX_WIDTH = 2;
 const promptGraphemes = new Intl.Segmenter();
 
+function promptHints(width: number, pasteHint: string): string {
+  const hints = [
+    "enter send",
+    "shift+enter newline",
+    "@ files",
+    `${getClipboardPasteShortcutLabel().toLowerCase()} image`,
+    "/ commands",
+    "ctrl+d exit",
+  ];
+  // Keep the shortcuts entry visible without cutting another hint in half.
+  const suffix = `${pasteHint} · ? shortcuts`;
+  while (hints.length && hints.join(" · ").length + suffix.length > width) hints.pop();
+  return hints.length ? hints.join(" · ") + suffix : "? shortcuts";
+}
+
 const PromptPrefixLine = React.memo(function PromptPrefixLine(): React.ReactElement {
   return (
     <Box width={PROMPT_PREFIX_WIDTH}>
@@ -203,6 +219,7 @@ export const PromptInput = React.memo(function PromptInput({
   const [selectedSkills, setSelectedSkills] = useState<SkillInfo[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [pendingExit, setPendingExit] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [menuIndex, setMenuIndex] = useState(0);
   const [showSkillsDropdown, setShowSkillsDropdown] = useState(false);
   const [openRawModelDropdown, setOpenRawModelDropdown] = useState(false);
@@ -288,7 +305,8 @@ export const PromptInput = React.memo(function PromptInput({
       : imageUrls.length > 0
         ? ` · ctrl+o ${showImagePreviews ? "hide" : "preview"} images`
         : "";
-  const processOrPasteHint = isEmpty(buffer) && imageUrls.length === 0 ? " · ctrl+o view output" : pasteHint;
+  const emptyPrompt = isEmpty(buffer) && imageUrls.length === 0;
+  const processOrPasteHint = emptyPrompt ? " · ctrl+o view output" : pasteHint;
   const busyStatusText =
     loadingText && loadingText.trim()
       ? `${loadingText}${processOrPasteHint}`
@@ -299,26 +317,20 @@ export const PromptInput = React.memo(function PromptInput({
       ? "enter save · esc cancel"
       : busy
         ? busyStatusText
-        : `enter send · shift+enter newline · @ files · ${getClipboardPasteShortcutLabel().toLowerCase()} image · / commands · ctrl+d exit${pasteHint}`;
-  const showFooterText = useMemo(
-    () =>
-      showMenu ||
-      showSkillsDropdown ||
-      openRawModelDropdown ||
-      showModelDropdown ||
-      showExperimentalDropdown ||
-      Boolean(permissionEdit) ||
-      showFileMentionMenu,
-    [
-      showMenu,
-      showSkillsDropdown,
-      showModelDropdown,
-      showExperimentalDropdown,
-      permissionEdit,
-      openRawModelDropdown,
-      showFileMentionMenu,
-    ]
-  );
+        : promptHints(screenWidth, pasteHint);
+  const menuOpen =
+    showMenu ||
+    showSkillsDropdown ||
+    openRawModelDropdown ||
+    showModelDropdown ||
+    showExperimentalDropdown ||
+    Boolean(permissionEdit) ||
+    showFileMentionMenu;
+  const canShowShortcuts = terminalActive && emptyPrompt && !editingQueuedMessage && !search && !menuOpen;
+  const showShortcuts = shortcutsOpen && canShowShortcuts;
+  useEffect(() => {
+    if (!canShowShortcuts) setShortcutsOpen(false);
+  }, [canShowShortcuts]);
   const inputContentWidth = Math.max(1, screenWidth - PROMPT_PREFIX_WIDTH);
 
   const cursorPlacement = useMemo(
@@ -326,7 +338,7 @@ export const PromptInput = React.memo(function PromptInput({
     [buffer, inputContentWidth]
   );
   const useInlineCursor = isPromptCursorAtWrapBoundary(buffer, inputContentWidth);
-  const usePositionedCursor = terminalActive && !showFooterText && stdout.isTTY && !useInlineCursor;
+  const usePositionedCursor = terminalActive && !menuOpen && stdout.isTTY && !useInlineCursor;
   const promptCursorLayoutKey = useMemo(
     () =>
       [
@@ -454,6 +466,17 @@ export const PromptInput = React.memo(function PromptInput({
 
       if (permissionEdit || showExperimentalDropdown) {
         return;
+      }
+
+      if (canShowShortcuts && input === "?" && !key.paste && !key.ctrl && !key.meta) {
+        setShortcutsOpen((open) => !open);
+        setPendingExit(false);
+        setStatusMessage(null);
+        return;
+      }
+      if (showShortcuts) {
+        setShortcutsOpen(false);
+        if (key.escape) return;
       }
 
       if (key.escape && editingQueuedMessage) {
@@ -1204,7 +1227,8 @@ export const PromptInput = React.memo(function PromptInput({
           )}
         </Box>
       )}
-      {!search && !showFooterText && (
+      {showShortcuts && <ShortcutsPanel width={screenWidth} busy={busy} />}
+      {!search && !menuOpen && !showShortcuts && (
         <Box>
           <Text dimColor wrap="truncate-end">
             {footerText}
