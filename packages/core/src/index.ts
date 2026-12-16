@@ -2,12 +2,20 @@
 
 // Settings
 export {
+  resolveApiKeySetup,
+  submitApiKey,
+  verifyAndSavePlusKey,
+  type ApiKeySetup,
+  type PlusSetupDependencies,
+} from "./api-key-setup";
+export {
   resolveCurrentSettings,
   resolveSettings,
   resolveSettingsSources,
   readSettings,
   readProjectSettings,
   writeSettings,
+  writeUserApiKey,
   writeProjectSettings,
   writeModelConfigSelection,
   writeReasoningSummarySelection,
@@ -187,6 +195,7 @@ export type { FileReadMetadata } from "./common/file-utils";
 
 export {
   checkPlusSubscription,
+  getPlusApiKeyRegion,
   withPlusSubscription,
   normalizePlusApiKey,
   resolveEffectivePlusSettings,

@@ -1193,7 +1193,19 @@ export function readProjectSettings(projectRoot: string = process.cwd()): Deepco
 
 function writeSettingsFile(settingsPath: string, settings: DeepcodingSettings): void {
   fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+  fs.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: settings.env?.API_KEY ? 0o600 : undefined,
+  });
+}
+
+export function writeUserApiKey(apiKey: string): void {
+  const key = apiKey.trim();
+  if (!key) throw new Error("An API Key is required.");
+  const settingsPath = getUserSettingsPath();
+  const settings = readEditableSettings(settingsPath);
+  settings.env = { ...settings.env, API_KEY: key };
+  writeSettingsFile(settingsPath, settings);
 }
 
 export function writeSettings(settings: DeepcodingSettings): void {
@@ -1297,7 +1309,8 @@ function readExplicitSettingsFile(settingsPath: string): DeepcodingSettings {
 
 export function resolveCurrentSettings(
   projectRoot: string = process.cwd(),
-  settingsFile?: string
+  settingsFile?: string,
+  trace?: SettingsTrace
 ): ResolvedDeepcodingSettings {
   const userPath = path.resolve(getUserSettingsPath());
   const projectPath =
@@ -1313,6 +1326,7 @@ export function resolveCurrentSettings(
       model: DEFAULT_MODEL,
       baseURL: DEFAULT_BASE_URL,
     },
-    process.env
+    process.env,
+    trace
   );
 }

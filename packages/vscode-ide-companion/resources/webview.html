@@ -125,6 +125,19 @@
         <button id="startupRetry" type="button">Retry</button>
       </div>
     </div>
+    <dialog id="apiKeyDialog" aria-labelledby="apiKeyTitle">
+      <form class="ask-user-question-form" autocomplete="off">
+        <strong id="apiKeyTitle">DeepSeek API Key</strong>
+        <div id="apiKeyField">
+          <div id="apiKeyEndpoint" class="ask-user-question-intro"></div>
+        </div>
+        <div>
+          <div class="ask-user-question-error" role="alert"></div>
+          <button class="ask-user-question-submit" type="submit">Save</button>
+          <button type="button">Skip</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="undoDialog" aria-labelledby="undoTitle">
       <div class="undo-heading"><strong id="undoTitle">Undo</strong><button id="undoBack" type="button" hidden>Back</button><button id="undoClose" type="button">Close</button></div>
       <div id="undoBody"></div>
@@ -1113,6 +1126,103 @@
         };
       }
 
+      function createQuestionInput(parent, label, placeholder, singleLine = false) {
+        const wrapper = document.createElement("label");
+        wrapper.className = "ask-user-question-other";
+        if (label) {
+          const caption = document.createElement("span");
+          caption.className = "ask-user-question-other-label";
+          caption.textContent = label;
+          wrapper.appendChild(caption);
+        }
+        const input = document.createElement(singleLine ? "input" : "textarea");
+        if (!singleLine) input.rows = 2;
+        input.placeholder = placeholder;
+        wrapper.appendChild(input);
+        parent.appendChild(wrapper);
+        return input;
+      }
+
+      // Keep credentials out of the chat composer, drafts and AskUserQuestion answers.
+      const apiKeyDialog = document.getElementById("apiKeyDialog");
+      const apiKeyForm = apiKeyDialog.querySelector("form");
+      const apiKeyField = document.getElementById("apiKeyField");
+      const apiKeyInput = createQuestionInput(apiKeyField, "", "Paste your API Key here", true);
+      apiKeyInput.setAttribute("aria-labelledby", "apiKeyTitle");
+      apiKeyInput.spellcheck = false;
+      apiKeyInput.autocomplete = "off";
+      const apiKeyError = apiKeyForm.querySelector(".ask-user-question-error");
+      const apiKeySubmit = apiKeyForm.querySelector("button[type=submit]");
+      const apiKeyCancel = apiKeyForm.querySelector("button[type=button]");
+      let apiKeyStep = "input";
+      let apiKeyChinese = false;
+
+      function renderApiKeySetup(message) {
+        apiKeyStep = message.step;
+        if (apiKeyStep === "done") {
+          apiKeyInput.value = "";
+          apiKeyDialog.close();
+          promptInput.focus();
+          return;
+        }
+        if (Object.hasOwn(message, "endpoint")) {
+          document.getElementById("apiKeyEndpoint").textContent = message.endpoint ? "Custom API endpoint: " + message.endpoint : "";
+        }
+        const editing = apiKeyStep === "input";
+        const verifying = apiKeyStep === "verifying";
+        if (apiKeyStep === "confirm") apiKeyChinese = message.cn;
+        document.getElementById("apiKeyTitle").textContent = editing ? "DeepSeek API Key" :
+          verifying ? (apiKeyChinese ? "正在验证 Plus 订阅…" : "Verifying Plus subscription…") : message.question;
+        apiKeyField.hidden = !editing;
+        apiKeyInput.disabled = !editing;
+        apiKeyInput.readOnly = false;
+        apiKeyError.textContent = message.error || "";
+        apiKeySubmit.hidden = verifying;
+        apiKeySubmit.disabled = verifying;
+        apiKeySubmit.textContent = editing ? "Save" : apiKeyChinese ? "是" : "Yes";
+        apiKeyCancel.textContent = editing ? "Skip" : verifying ? (apiKeyChinese ? "取消" : "Cancel") :
+          apiKeyChinese ? "否，重新输入" : "No, re-enter API Key";
+        if (!apiKeyDialog.open) apiKeyDialog.showModal();
+        (editing ? apiKeyInput : verifying ? apiKeyCancel : apiKeySubmit).focus();
+        if (editing) apiKeyInput.select();
+      }
+
+      apiKeyForm.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (apiKeySubmit.disabled) return;
+        apiKeySubmit.disabled = true;
+        apiKeyInput.readOnly = true;
+        vscode.postMessage(apiKeyStep === "input"
+          ? { type: "apiKeySetup", action: "submit", key: apiKeyInput.value }
+          : { type: "apiKeySetup", action: "confirm" });
+      });
+      apiKeyInput.addEventListener("input", () => { apiKeyError.textContent = ""; });
+      apiKeyInput.addEventListener("paste", (event) => {
+        const text = event.clipboardData?.getData("text/plain")?.trim();
+        if (text && /[\p{Cc}\u2028\u2029]/u.test(text)) {
+          event.preventDefault();
+          apiKeyError.textContent = "Paste a single API Key.";
+        }
+      });
+      function cancelApiKeySetup() {
+        vscode.postMessage({ type: "apiKeySetup", action: apiKeyStep === "input" ? "skip" : "back" });
+      }
+      apiKeyCancel.addEventListener("click", () => {
+        if (apiKeyStep === "confirm") apiKeyInput.value = "";
+        cancelApiKeySetup();
+      });
+      apiKeyDialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        cancelApiKeySetup();
+      });
+      apiKeyDialog.addEventListener("keydown", (event) => {
+        event.stopPropagation();
+        if (apiKeyStep === "confirm" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+          event.preventDefault();
+          (document.activeElement === apiKeySubmit ? apiKeyCancel : apiKeySubmit).focus();
+        }
+      });
+
       function renderAskUserQuestionContent(toolData, contentDiv) {
         const metadata = toolData && toolData.metadata && typeof toolData.metadata === "object"
           ? toolData.metadata
@@ -1177,20 +1287,8 @@
             block.appendChild(row);
           });
 
-          const otherWrap = document.createElement("label");
-          otherWrap.className = "ask-user-question-other";
-
-          const otherLabel = document.createElement("span");
-          otherLabel.className = "ask-user-question-other-label";
-          otherLabel.textContent = "Other";
-          otherWrap.appendChild(otherLabel);
-
-          const otherInput = document.createElement("textarea");
+          const otherInput = createQuestionInput(block, "Other", "Type your answer if none of the options fit");
           otherInput.name = `askq-${index}-other`;
-          otherInput.rows = 2;
-          otherInput.placeholder = "Type your answer if none of the options fit";
-          otherWrap.appendChild(otherInput);
-          block.appendChild(otherWrap);
 
           form.appendChild(block);
         });
@@ -2943,6 +3041,10 @@
 
       window.addEventListener("message", (event) => {
         const message = event.data;
+        if (message.type === "apiKeySetup") {
+          renderApiKeySetup(message);
+          return;
+        }
         Object.assign(imagePreviewUrls, message.imagePreviews || {});
         if (message.type === "userMessageCommitted") {
           const bubble = Array.from(messages.children).find((item) => item.dataset.messageId === message.optimisticId);

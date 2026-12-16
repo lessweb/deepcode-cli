@@ -8,6 +8,13 @@ export const DEEPCODE_PLUS_LEGACY_HOST = "https://deepcode.vegamo.cn";
 export const DEEPCODE_PLUS_HOST = "https://www.deepcodeplus.com";
 export const DEEPCODE_PLUS_LLM_HOST = "https://chat.deepcodeplus.com";
 
+export function getPlusApiKeyRegion(value: string): "cn" | "international" | undefined {
+  const key = value.trim();
+  if (!key.startsWith("sk-")) return undefined;
+  const length = Array.from(key.slice(3)).length;
+  return length === 24 ? "cn" : length === 26 ? "international" : undefined;
+}
+
 /** Undefined means unconfigured; all explicitly configured values must be valid. */
 export function normalizePlusApiKey(
   value: unknown,
@@ -15,8 +22,7 @@ export function normalizePlusApiKey(
 ): string | undefined {
   if (value === undefined) return undefined;
   const key = typeof value === "string" ? value.trim() : "";
-  const length = Array.from(key.slice(3)).length;
-  if (!key.startsWith("sk-") || (length !== 24 && length !== 26)) {
+  if (!getPlusApiKeyRegion(key)) {
     throw new Error(`Invalid PLUS_API_KEY in ${settingsPath}.`);
   }
   return key;
@@ -24,7 +30,7 @@ export function normalizePlusApiKey(
 
 export function resolvePlusHost(apiKey?: string): string {
   const key = normalizePlusApiKey(apiKey);
-  return key && Array.from(key.slice(3)).length === 26 ? DEEPCODE_PLUS_HOST : DEEPCODE_PLUS_LEGACY_HOST;
+  return key && getPlusApiKeyRegion(key) === "international" ? DEEPCODE_PLUS_HOST : DEEPCODE_PLUS_LEGACY_HOST;
 }
 
 export function resolvePlusLlmHost(apiKey?: string): string {

@@ -20,9 +20,11 @@ import {
   type DeepcodingSettings,
   type ReasoningEffort,
   type ResolvedDeepcodingSettings,
+  type SettingsTrace,
   setShellIfWindows,
 } from "@vegamo/deepcode-core";
 import { getNonce, isAllowedExternalUrl } from "./utils.js";
+import { ApiKeySetupController } from "./api-key-setup.js";
 import { AttachmentPreviews } from "./attachment-previews.js";
 import { handleWebviewMessage, postUndoState, releaseQueueEdit, refreshSessionHistory } from "./provider.js";
 import { createSharpLoader } from "./sharp-loader.js";
@@ -41,6 +43,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
 
   private readonly context: vscode.ExtensionContext;
   private webviewView: vscode.WebviewView | undefined;
+  private apiKeySetup?: ApiKeySetupController;
   private readonly md: MarkdownIt;
   private readonly attachmentPreviews = new AttachmentPreviews();
   private readonly sessionManager: SessionManager;
@@ -184,6 +187,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
   }
 
   dispose(): void {
+    this.apiKeySetup?.dispose();
     this.attachmentPreviews.dispose();
     this.unsubscribeRuntime?.();
     this.trajectory.dispose();
@@ -193,10 +197,17 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.webviewView = webviewView;
+    this.apiKeySetup?.dispose();
+    const setup = new ApiKeySetupController(
+      (trace) => this.resolveCurrentSettings(trace),
+      (message) => void webviewView.webview.postMessage(message)
+    );
+    this.apiKeySetup = setup;
     webviewView.onDidChangeVisibility(() => {
       if (!webviewView.visible) releaseQueueEdit(this.sessionManager);
     });
     webviewView.onDidDispose(() => {
+      setup.dispose();
       if (this.webviewView === webviewView) this.webviewView = undefined;
       releaseQueueEdit(this.sessionManager);
     });
@@ -210,6 +221,12 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.onDidReceiveMessage(async (message) => {
       const msg = message as Record<string, unknown> | undefined;
+
+      if (msg?.type === "ready") setup.start();
+      if (msg?.type === "apiKeySetup") {
+        await setup.handle(msg);
+        return;
+      }
 
       if (msg?.type === "openTrajectory") {
         this.trajectory.open();
@@ -602,7 +619,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private resolveCurrentSettings(): ResolvedDeepcodingSettings {
+  private resolveCurrentSettings(trace?: SettingsTrace): ResolvedDeepcodingSettings {
     return resolveSettingsSources(
       this.readUserSettings(),
       this.readProjectSettings(),
@@ -610,7 +627,8 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         model: DEFAULT_MODEL,
         baseURL: DEFAULT_BASE_URL,
       },
-      process.env
+      process.env,
+      trace
     );
   }
 
