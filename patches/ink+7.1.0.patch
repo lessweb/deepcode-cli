@@ -12,3 +12,17 @@ diff --git a/node_modules/ink/build/ink.js b/node_modules/ink/build/ink.js
              this.lastOutput = output;
              this.lastOutputToRender = outputToRender;
              this.lastOutputHeight = outputHeight;
+diff --git a/node_modules/ink/build/log-update.js b/node_modules/ink/build/log-update.js
+--- a/node_modules/ink/build/log-update.js
++++ b/node_modules/ink/build/log-update.js
+@@ -172,7 +172,9 @@
+         for (let i = 0; i < visibleCount; i++) {
+             const isLastLine = i === visibleCount - 1;
+             // We do not write lines if the contents are the same. This prevents flickering during renders.
+-            if (nextLines[i] === previousLines[i]) {
++            // A trailing newline's empty split element is not a rendered row.
++            // A new blank row needs a real newline to scroll at the bottom of the viewport.
++            if (i < previousVisible && nextLines[i] === previousLines[i]) {
+                 // Don't move past the last line when there's no trailing newline,
+                 // otherwise the cursor overshoots the rendered block.
+                 if (!isLastLine || hasTrailingNewline) {

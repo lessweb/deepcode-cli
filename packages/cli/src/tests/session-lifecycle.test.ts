@@ -131,12 +131,15 @@ for (const action of ["/exit", "Ctrl+D twice"] as const) {
   for (const { incrementalRendering, running } of [false, true].flatMap((incrementalRendering) =>
     [false, true].map((running) => ({ incrementalRendering, running }))
   )) {
-    test(`${action} removes the exit notice (incremental=${incrementalRendering}, running=${running})`, async (t) => {
+    const name = `${action} removes the exit notice (incremental=${incrementalRendering}, running=${running})`;
+    test(name, { timeout: 15000 }, async (t) => {
+      const entered = deferred();
       const cleanup = deferred();
       t.after(() => cleanup.resolve());
       const h = await harness(
         t,
         async (_messages, signal) => {
+          entered.resolve();
           await cleanup.promise;
           signal.throwIfAborted();
         },
@@ -152,7 +155,11 @@ for (const action of ["/exit", "Ctrl+D twice"] as const) {
         screen.write(chunk);
         return true;
       });
-      if (running) await h.submit("keep working");
+      if (running) {
+        await h.submit("keep working");
+        // Exiting during prompt preparation can finish before there is any cleanup to wait for.
+        await entered.promise;
+      }
       if (action === "/exit") await h.submit("/exit");
       else {
         await h.send("\x04");

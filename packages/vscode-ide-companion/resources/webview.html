@@ -1113,6 +1113,23 @@
         };
       }
 
+      function createQuestionInput(parent, label, placeholder) {
+        const wrapper = document.createElement("label");
+        wrapper.className = "ask-user-question-other";
+        if (label) {
+          const caption = document.createElement("span");
+          caption.className = "ask-user-question-other-label";
+          caption.textContent = label;
+          wrapper.appendChild(caption);
+        }
+        const input = document.createElement("textarea");
+        input.rows = 2;
+        input.placeholder = placeholder;
+        wrapper.appendChild(input);
+        parent.appendChild(wrapper);
+        return input;
+      }
+
       function renderAskUserQuestionContent(toolData, contentDiv) {
         const metadata = toolData && toolData.metadata && typeof toolData.metadata === "object"
           ? toolData.metadata
@@ -1177,20 +1194,8 @@
             block.appendChild(row);
           });
 
-          const otherWrap = document.createElement("label");
-          otherWrap.className = "ask-user-question-other";
-
-          const otherLabel = document.createElement("span");
-          otherLabel.className = "ask-user-question-other-label";
-          otherLabel.textContent = "Other";
-          otherWrap.appendChild(otherLabel);
-
-          const otherInput = document.createElement("textarea");
+          const otherInput = createQuestionInput(block, "Other", "Type your answer if none of the options fit");
           otherInput.name = `askq-${index}-other`;
-          otherInput.rows = 2;
-          otherInput.placeholder = "Type your answer if none of the options fit";
-          otherWrap.appendChild(otherInput);
-          block.appendChild(otherWrap);
 
           form.appendChild(block);
         });

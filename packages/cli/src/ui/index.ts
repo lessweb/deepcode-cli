@@ -14,7 +14,7 @@ export {
   resolvePromptTerminalCursorPosition,
 } from "./hooks/cursor";
 export { default as AppContainer } from "./views/AppContainer";
-export { AskUserQuestionPrompt, applyOtherAnswerEdit } from "./views/AskUserQuestionPrompt";
+export { AskUserQuestionPrompt } from "./views/AskUserQuestionPrompt";
 export {
   PlanImplementationPrompt,
   extractProposedPlan,
@@ -23,7 +23,8 @@ export {
   getPlanImplementationChoice,
   type PlanImplementationChoice,
 } from "./views/PlanImplementationPrompt";
-export { MessageView } from "./components";
+export { renderBufferWithCursor } from "./core/render-buffer";
+export { MessageView, applySingleLineEdit } from "./components";
 export { parseDiffPreview } from "./components/MessageView/utils";
 export {
   PromptInput,
@@ -35,7 +36,6 @@ export {
   removeCurrentSlashToken,
   isClearImageAttachmentsShortcut,
   getPromptReturnKeyAction,
-  renderBufferWithCursor,
   buildInitPromptSubmission,
   type PromptSubmission,
   type PromptDraft,

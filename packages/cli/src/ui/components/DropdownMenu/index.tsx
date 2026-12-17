@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import { Box, Text } from "ink";
+import stringWidth from "string-width";
 
 /**
  * Generic dropdown menu item structure
@@ -89,7 +90,7 @@ const DropdownMenu = React.memo(function DropdownMenu({
         if (item.selected !== undefined) {
           width += 2; // "● " or "○ "
         }
-        width += item.label.length;
+        width += stringWidth(item.label);
         if (item.statusIndicator) {
           width += 2; // " ✓" or similar
         }

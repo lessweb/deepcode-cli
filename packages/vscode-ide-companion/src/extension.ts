@@ -20,9 +20,11 @@ import {
   type DeepcodingSettings,
   type ReasoningEffort,
   type ResolvedDeepcodingSettings,
+  type SettingsTrace,
   setShellIfWindows,
 } from "@vegamo/deepcode-core";
 import { getNonce, isAllowedExternalUrl } from "./utils.js";
+import { ApiKeySetupController } from "./api-key-setup.js";
 import { AttachmentPreviews } from "./attachment-previews.js";
 import { handleWebviewMessage, postUndoState, releaseQueueEdit, refreshSessionHistory } from "./provider.js";
 import { createSharpLoader } from "./sharp-loader.js";
@@ -41,6 +43,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
 
   private readonly context: vscode.ExtensionContext;
   private webviewView: vscode.WebviewView | undefined;
+  private apiKeySetup?: ApiKeySetupController;
   private readonly md: MarkdownIt;
   private readonly attachmentPreviews = new AttachmentPreviews();
   private readonly sessionManager: SessionManager;
@@ -184,6 +187,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
   }
 
   dispose(): void {
+    this.apiKeySetup?.dispose();
     this.attachmentPreviews.dispose();
     this.unsubscribeRuntime?.();
     this.trajectory.dispose();
@@ -193,10 +197,23 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {
     this.webviewView = webviewView;
+    this.apiKeySetup?.dispose();
+    const setup = new ApiKeySetupController(
+      (trace) => this.resolveCurrentSettings(trace),
+      (message) => {
+        if (message.step === "done") {
+          webviewView.webview.html = this.getWebviewHtml(webviewView.webview);
+        } else {
+          void webviewView.webview.postMessage(message);
+        }
+      }
+    );
+    this.apiKeySetup = setup;
     webviewView.onDidChangeVisibility(() => {
       if (!webviewView.visible) releaseQueueEdit(this.sessionManager);
     });
     webviewView.onDidDispose(() => {
+      setup.dispose();
       if (this.webviewView === webviewView) this.webviewView = undefined;
       releaseQueueEdit(this.sessionManager);
     });
@@ -206,10 +223,13 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       localResourceRoots: [this.context.extensionUri, this.attachmentPreviews.root],
     };
 
-    webviewView.webview.html = this.getWebviewHtml(webviewView.webview);
-
     webviewView.webview.onDidReceiveMessage(async (message) => {
       const msg = message as Record<string, unknown> | undefined;
+
+      if (msg?.type === "apiKeySetup") {
+        await setup.handle(msg);
+        return;
+      }
 
       if (msg?.type === "openTrajectory") {
         this.trajectory.open();
@@ -244,6 +264,9 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         // unrecognized message type — no-op
       }
     });
+
+    const page = setup.start() ? "api-key-setup.html" : "webview.html";
+    webviewView.webview.html = this.getWebviewHtml(webviewView.webview, page);
   }
 
   private showSessionsList(): void {
@@ -602,7 +625,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private resolveCurrentSettings(): ResolvedDeepcodingSettings {
+  private resolveCurrentSettings(trace?: SettingsTrace): ResolvedDeepcodingSettings {
     return resolveSettingsSources(
       this.readUserSettings(),
       this.readProjectSettings(),
@@ -610,7 +633,8 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         model: DEFAULT_MODEL,
         baseURL: DEFAULT_BASE_URL,
       },
-      process.env
+      process.env,
+      trace
     );
   }
 
@@ -671,12 +695,15 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     return serialized;
   }
 
-  private getWebviewHtml(webview: vscode.Webview): string {
+  private getWebviewHtml(
+    webview: vscode.Webview,
+    page: "webview.html" | "api-key-setup.html" = "webview.html"
+  ): string {
     const nonce = getNonce();
     const csp = webview.cspSource;
 
     // 读取 HTML 模板文件
-    const htmlPath = vscode.Uri.joinPath(this.context.extensionUri, "resources", "webview.html");
+    const htmlPath = vscode.Uri.joinPath(this.context.extensionUri, "resources", page);
     let html = fs.readFileSync(htmlPath.fsPath, "utf8");
 
     // 获取 CSS 文件 URI
