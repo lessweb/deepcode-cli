@@ -18,6 +18,7 @@ UPLOAD_PREFIX = 'deepcode-plus/video-input/'
 PUBLIC_BASE_URL = 'http://files.vegamo.cn'
 MAX_UPLOAD_SIZE = 50 * 1024 * 1024
 MAX_FRAME_SIZE = 10 * 1024 * 1024
+MAX_REFERENCE_IMAGES = 9
 POLL_INTERVAL_SECONDS = 10
 MAX_POLL_MINUTES = 30
 RATIOS = ('auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16')
@@ -125,8 +126,8 @@ def calculate_cost(payload, api_key=None):
 def build_payload(args):
     if not args.prompt.strip():
         raise VideoError('提示词不能为空。')
-    if len(args.image) > 4 or len(args.audio) > 2:
-        raise VideoError('参考素材最多 4 张图片、1 个视频、2 个音频。')
+    if len(args.image) > MAX_REFERENCE_IMAGES or len(args.audio) > 2:
+        raise VideoError(f'参考素材最多 {MAX_REFERENCE_IMAGES} 张图片、1 个视频、2 个音频。')
     if (args.first_frame or args.last_frame) and (args.image or args.video or args.audio):
         raise VideoError('首尾帧与参考素材互斥。')
     if args.last_frame and not args.first_frame:
@@ -364,7 +365,7 @@ def parser():
             sub.add_argument('--wait', action='store_true',
                              help='Poll every 10 seconds for up to 30 minutes; omit to query once')
             continue
-        sub.add_argument('--prompt', required=True, help='Final video prompt describing visuals, dialogue, and ambient sound')
+        sub.add_argument('--prompt', required=True, help='Final video prompt as one multiline argument')
         sub.add_argument('--ratio', choices=RATIOS, required=True,
                          help='Aspect ratio: ▭ landscape 21:9/16:9/4:3, □ square 1:1, '
                               '▯ portrait 3:4/9:16, auto for automatic selection')
@@ -378,7 +379,7 @@ def parser():
         sub.add_argument('--first-frame', help='First-frame local path or HTTP(S) URL; cannot be combined with reference inputs')
         sub.add_argument('--last-frame', help='Last-frame local path or HTTP(S) URL; requires --first-frame')
         sub.add_argument('--image', action='append', default=[],
-                         help='Reference image local path or HTTP(S) URL; repeat for up to 4 images')
+                         help=f'Reference image local path or HTTP(S) URL; repeat for up to {MAX_REFERENCE_IMAGES} images')
         sub.add_argument('--video', action='append', default=[],
                          help='Reference video local path or HTTP(S) URL; at most 1 video')
         sub.add_argument('--audio', action='append', default=[],

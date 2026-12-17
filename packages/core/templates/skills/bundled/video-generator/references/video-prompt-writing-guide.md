@@ -1,5 +1,9 @@
 # Video Prompt Writing Guide (T2VA / I2VA / FL2VA / L2VA)
 
+> 来源为 MiniMax H3 官方 [base-en.txt](https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/references/base-en.txt)。本技能支持 T2VA、I2VA、FL2VA，片长为 5–20 整数秒。下文仅尾帧 L2VA 的说明和示例不适用于本脚本。
+>
+> 使用 `--image`、`--video` 或 `--audio` 时，按[多模态参考指南](video-reference-prompt-writing-guide.md)编写六段提示词，仅复用本文 §4 的镜头、对白、文字和声音规则。
+
 ## 1. Task Overview
 
 - **T2VA**: Builds a complete audiovisual timeline from text.
