@@ -28,13 +28,11 @@ const AppContainer: React.FC<{
     }
   });
 
-  // Mount the session and process --prompt only after setup releases terminal input.
-  if (setup) return <ApiKeySetupPrompt {...setup} onDone={() => setSetup(null)} />;
-
   return (
     <AppContext.Provider value={{ version: version }}>
       <RawModeProvider>
         <App
+          apiKeySetup={setup ? <ApiKeySetupPrompt {...setup} onDone={() => setSetup(null)} /> : null}
           initialPrompt={initialPrompt}
           resumeSessionId={resumeSessionId}
           forkSessionId={forkSessionId}

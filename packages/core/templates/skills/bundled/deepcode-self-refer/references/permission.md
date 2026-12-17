@@ -17,20 +17,20 @@ Deep Code 内置了一套细粒度的权限控制机制，在 AI 助手执行工
 
 Deep Code 定义了以下 12 种权限范围，覆盖了工具调用的各类风险场景：
 
-| 权限范围 | 说明 |
-| -------- | ---- |
-| `read-in-cwd` | 读取当前工作区内的文件 |
-| `read-in-tmp` | 读取 `/tmp` 或 `/private/tmp` 内的文件 |
-| `read-out-cwd` | 读取当前工作区外的文件 |
-| `write-in-cwd` | 在当前工作区内创建或覆写文件 |
-| `write-in-tmp` | 在 `/tmp` 或 `/private/tmp` 内创建或覆写文件 |
-| `write-out-cwd` | 在当前工作区外创建或覆写文件 |
-| `delete-in-cwd` | 删除当前工作区内的文件 |
-| `delete-out-cwd` | 删除当前工作区外的文件 |
-| `query-git-log` | 查询 Git 历史（如 `git log`、`git show`、`git blame`） |
+| 权限范围         | 说明                                                      |
+| ---------------- | --------------------------------------------------------- |
+| `read-in-cwd`    | 读取当前工作区内的文件                                    |
+| `read-in-tmp`    | 读取 `/tmp` 或 `/private/tmp` 内的文件                    |
+| `read-out-cwd`   | 读取当前工作区外的文件                                    |
+| `write-in-cwd`   | 在当前工作区内创建或覆写文件                              |
+| `write-in-tmp`   | 在 `/tmp` 或 `/private/tmp` 内创建或覆写文件              |
+| `write-out-cwd`  | 在当前工作区外创建或覆写文件                              |
+| `delete-in-cwd`  | 删除当前工作区内的文件                                    |
+| `delete-out-cwd` | 删除当前工作区外的文件                                    |
+| `query-git-log`  | 查询 Git 历史（如 `git log`、`git show`、`git blame`）    |
 | `mutate-git-log` | 修改 Git 历史（如 `git commit`、`git rebase`、`git tag`） |
-| `network` | 访问网络（如 `curl`、`npm install` 等联网操作） |
-| `mcp` | 调用 MCP 外部工具 |
+| `network`        | 访问网络（如 `curl`、`npm install` 等联网操作）           |
+| `mcp`            | 调用 MCP 外部工具                                         |
 
 此外还有一个特殊的 `unknown` 范围，当 LLM 无法准确分类命令的副作用时使用，**`unknown` 总是触发询问**。
 
@@ -60,13 +60,13 @@ Deep Code 定义了以下 12 种权限范围，覆盖了工具调用的各类风
 
 ### 配置项说明
 
-| 字段 | 类型 | 说明 |
-| ---- | ---- | ---- |
-| `allow` | `string[]` | 始终自动放行的权限范围列表 |
-| `deny` | `string[]` | 始终自动拒绝的权限范围列表 |
-| `ask` | `string[]` | 始终弹出询问的权限范围列表 |
-| `defaultMode` | `"allowAll"` \| `"askAll"` | 未在 `allow`/`deny`/`ask` 中明确列出的权限范围的默认处理方式。默认为 `"allowAll"` |
-| `addWorkingDirs` | `string[]` | 额外按当前工作区处理的目录列表 |
+| 字段             | 类型                       | 说明                                                                              |
+| ---------------- | -------------------------- | --------------------------------------------------------------------------------- |
+| `allow`          | `string[]`                 | 始终自动放行的权限范围列表                                                        |
+| `deny`           | `string[]`                 | 始终自动拒绝的权限范围列表                                                        |
+| `ask`            | `string[]`                 | 始终弹出询问的权限范围列表                                                        |
+| `defaultMode`    | `"allowAll"` \| `"askAll"` | 未在 `allow`/`deny`/`ask` 中明确列出的权限范围的默认处理方式。默认为 `"allowAll"` |
+| `addWorkingDirs` | `string[]`                 | 额外按当前工作区处理的目录列表                                                    |
 
 `addWorkingDirs` 的用户级和项目级配置会去重合并。绝对路径直接使用，相对路径相对当前项目根目录解析；目录无需预先存在。当路径同时属于工作区和系统临时目录时，工作区范围优先。
 
@@ -105,9 +105,9 @@ Deep Code 定义了以下 12 种权限范围，覆盖了工具调用的各类风
 ```
 
 此配置的效果：
+
 - 工作区内读写、Git 查询 → 自动放行
 - 其他操作都需要用户确认。
-
 
 ## 授权有效期
 

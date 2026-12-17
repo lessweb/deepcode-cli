@@ -200,7 +200,13 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     this.apiKeySetup?.dispose();
     const setup = new ApiKeySetupController(
       (trace) => this.resolveCurrentSettings(trace),
-      (message) => void webviewView.webview.postMessage(message)
+      (message) => {
+        if (message.step === "done") {
+          webviewView.webview.html = this.getWebviewHtml(webviewView.webview);
+        } else {
+          void webviewView.webview.postMessage(message);
+        }
+      }
     );
     this.apiKeySetup = setup;
     webviewView.onDidChangeVisibility(() => {
@@ -217,12 +223,9 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       localResourceRoots: [this.context.extensionUri, this.attachmentPreviews.root],
     };
 
-    webviewView.webview.html = this.getWebviewHtml(webviewView.webview);
-
     webviewView.webview.onDidReceiveMessage(async (message) => {
       const msg = message as Record<string, unknown> | undefined;
 
-      if (msg?.type === "ready") setup.start();
       if (msg?.type === "apiKeySetup") {
         await setup.handle(msg);
         return;
@@ -261,6 +264,9 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         // unrecognized message type — no-op
       }
     });
+
+    const page = setup.start() ? "api-key-setup.html" : "webview.html";
+    webviewView.webview.html = this.getWebviewHtml(webviewView.webview, page);
   }
 
   private showSessionsList(): void {
@@ -689,12 +695,15 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     return serialized;
   }
 
-  private getWebviewHtml(webview: vscode.Webview): string {
+  private getWebviewHtml(
+    webview: vscode.Webview,
+    page: "webview.html" | "api-key-setup.html" = "webview.html"
+  ): string {
     const nonce = getNonce();
     const csp = webview.cspSource;
 
     // 读取 HTML 模板文件
-    const htmlPath = vscode.Uri.joinPath(this.context.extensionUri, "resources", "webview.html");
+    const htmlPath = vscode.Uri.joinPath(this.context.extensionUri, "resources", page);
     let html = fs.readFileSync(htmlPath.fsPath, "utf8");
 
     // 获取 CSS 文件 URI

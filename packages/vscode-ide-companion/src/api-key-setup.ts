@@ -8,6 +8,8 @@ import {
   type SettingsTrace,
 } from "@vegamo/deepcode-core";
 
+type SetupState = ReturnType<typeof submitApiKey> | { step: "input"; endpoint?: string | null } | { step: "verifying" };
+
 // One instance per chat view. Never put a key in a webview response or session state.
 export class ApiKeySetupController {
   private setup: ApiKeySetup | null = null;
@@ -17,7 +19,7 @@ export class ApiKeySetupController {
 
   constructor(
     private readonly settings: (trace: SettingsTrace) => ResolvedDeepcodingSettings,
-    private readonly post: (message: unknown) => void,
+    private readonly post: (message: { type: "apiKeySetup" } & SetupState) => void,
     private readonly verify = verifyAndSavePlusKey
   ) {}
 
@@ -26,17 +28,19 @@ export class ApiKeySetupController {
     return resolveApiKeySetup(this.settings(trace), trace);
   }
 
-  start() {
+  start(): boolean {
     this.dispose();
-    if (this.skipped) return;
+    if (this.skipped) return false;
     try {
       this.setup = this.readSetup();
     } catch {
       // Preserve the existing error path for invalid configurations.
-      return;
+      return false;
     }
-    if (!this.setup) return;
-    const { baseURL } = this.setup;
+    return this.setup !== null;
+  }
+
+  private showInput({ baseURL }: ApiKeySetup) {
     let endpoint: string | null = null;
     if (baseURL !== DEFAULT_BASE_URL) {
       try {
@@ -66,6 +70,12 @@ export class ApiKeySetupController {
 
   async handle(message: Record<string, unknown>) {
     if (!this.setup) return;
+    if (message.action === "ready") {
+      // VS Code can recreate the page after the sidebar has been hidden.
+      this.cancelVerification();
+      this.showInput(this.setup);
+      return;
+    }
     if (message.action === "skip") {
       this.skipped = true;
       this.finish();
@@ -93,7 +103,10 @@ export class ApiKeySetupController {
     }
     if (!current) return this.finish();
     if (current.baseURL !== this.setup.baseURL || current.subscriptionPlan !== this.setup.subscriptionPlan) {
-      return this.start();
+      this.pendingKey = undefined;
+      this.setup = current;
+      this.showInput(current);
+      return;
     }
     if (!confirming) {
       const key = String(message.key).trim();

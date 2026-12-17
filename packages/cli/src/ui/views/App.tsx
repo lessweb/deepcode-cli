@@ -75,6 +75,7 @@ type View = "chat" | "session-list" | "undo" | "mcp-status";
 
 type AppProps = {
   projectRoot: string;
+  apiKeySetup?: React.ReactElement | null;
   settingsFile?: string;
   initialPrompt?: string;
   resumeSessionId?: string | true;
@@ -84,6 +85,7 @@ type AppProps = {
 
 function App({
   projectRoot,
+  apiKeySetup,
   settingsFile,
   initialPrompt,
   resumeSessionId,
@@ -390,24 +392,26 @@ function App({
     void refreshSkills();
   }, [refreshSessionsList, refreshSkills]);
 
-  // Eagerly create the OpenAI client on mount so the TCP+TLS connection
+  // Eagerly create the OpenAI client after setup so the TCP+TLS connection
   // warmup (fire-and-forget inside createOpenAIClient) starts before the
   // user sends their first prompt.
   useEffect(() => {
+    if (apiKeySetup) return;
     try {
       clientFactory();
     } catch (error) {
       setErrorLine(error instanceof Error ? error.message : String(error));
     }
-  }, [clientFactory]);
+  }, [apiKeySetup, clientFactory]);
 
   /**
    * Initialize MCP servers.
    */
   useLayoutEffect(() => {
+    if (apiKeySetup) return;
     const settings = resolveCurrentSettings(projectRoot, settingsFile);
     void sessionManager.initMcpServers(settings.mcpServers);
-  }, [projectRoot, settingsFile, sessionManager]);
+  }, [apiKeySetup, projectRoot, settingsFile, sessionManager]);
 
   /**
    * Dispose the session manager on unmount.
@@ -922,7 +926,7 @@ function App({
    * When both are present, resume the session first, then submit the prompt.
    */
   useEffect(() => {
-    if (startupDoneRef.current) {
+    if (apiKeySetup || startupDoneRef.current) {
       return;
     }
     startupDoneRef.current = true;
@@ -960,6 +964,7 @@ function App({
 
     void run();
   }, [
+    apiKeySetup,
     forkSessionId,
     handleSubmit,
     handleSelectSession,
@@ -1403,6 +1408,8 @@ function App({
         exitSummary ? null : (
           <Text dimColor>Exiting…</Text>
         )
+      ) : apiKeySetup ? (
+        apiKeySetup
       ) : showProcessStdout ? (
         <ProcessStdoutView
           key={activeSessionId}

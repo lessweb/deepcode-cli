@@ -913,6 +913,53 @@ body {
   cursor: not-allowed;
 }
 
+/* API key setup occupies the sidebar until the chat page is loaded. */
+.api-key-page {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: clamp(24px, 12vh, 96px) 20px 24px;
+  overflow-wrap: anywhere;
+}
+
+.api-key-page header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.api-key-page h1 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+.api-key-page input {
+  font: inherit;
+  width: 100%;
+}
+
+.api-key-page .ask-user-question-intro {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 8px;
+}
+
+.api-key-page .ask-user-question-error { margin: 0; }
+.api-key-page .ask-user-question-error:empty { display: none; }
+.api-key-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.api-key-actions button { flex: 1 1 auto; font-size: inherit; }
+.api-key-actions button:hover { background: var(--vscode-button-hoverBackground); }
+.api-key-actions button[type=button] {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+.api-key-actions button[type=button]:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.api-key-page :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+
 .ask-user-question-empty {
   color: var(--vscode-descriptionForeground);
 }
@@ -1774,7 +1821,7 @@ textarea::placeholder {
   color: var(--vscode-gitDecoration-deletedResourceForeground, #f85149);
 }
 
-#apiKeyDialog, #undoDialog {
+#undoDialog {
   color: var(--vscode-foreground);
   background: var(--vscode-editor-background);
   border: 1px solid var(--vscode-widget-border, #666);
@@ -1783,16 +1830,13 @@ textarea::placeholder {
   max-height: 75vh;
   padding: 14px;
 }
-#apiKeyDialog::backdrop, #undoDialog::backdrop { background: #0006; }
+#undoDialog::backdrop { background: #0006; }
 .undo-heading, .queue-message, .queue-edit-bar { display: flex; align-items: center; gap: 8px; }
 .undo-heading { justify-content: space-between; margin-bottom: 12px; }
 #undoBody { overflow-y: auto; max-height: 60vh; }
 #undoBody button { display: block; width: 100%; text-align: left; margin: 6px 0; padding: 8px; }
 #undoBody small { display: block; opacity: .7; margin-top: 4px; }
-#apiKeyTitle { text-wrap: balance; }
-#apiKeyEndpoint:not(:empty) { margin-bottom: 8px; overflow-wrap: anywhere; }
-#apiKeyDialog button[type=button] { padding: 6px 12px; font-size: 12px; }
-#apiKeyDialog button[type=button], #undoDialog button, .queue-list button, .queue-edit-bar button {
+#undoDialog button, .queue-list button, .queue-edit-bar button {
   color: var(--vscode-foreground);
   background: var(--vscode-button-secondaryBackground);
   border: 1px solid transparent;

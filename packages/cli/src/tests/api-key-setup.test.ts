@@ -53,6 +53,31 @@ function write(file: string, data: unknown) {
   fs.writeFileSync(file, JSON.stringify(data));
 }
 
+for (const action of ["save", "skip"] as const) {
+  test(`welcome stays above key setup and appears only once after ${action}`, async (t) => {
+    const { app, project } = setup(t);
+    write(project, { model: "deepseek-v4-pro" });
+    const h = await terminal(t, app(), 80, { rows: 30, incrementalRendering: action === "save" });
+    const buffer = h.screen!.buffer.active;
+    const contents = () =>
+      Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row)?.translateToString(true)).join("\n");
+
+    assert.match(contents(), /Deep Code\s+\(vtest\)[\s\S]*deepseek-v4-pro[\s\S]*Tips:[\s\S]*DeepSeek API Key/);
+    assert.doesNotMatch(contents(), /Type your message/);
+    if (action === "skip") {
+      await h.send("sk-" + "x".repeat(24) + "\r");
+      assert.match(contents(), /Deep Code\s+\(vtest\)[\s\S]*Plus订阅套餐/);
+      await h.send("\x1b");
+      await h.send("\x1b");
+    } else {
+      await h.send("sk-ordinary-key\r");
+    }
+    assert.equal(contents().match(/Deep Code\s+\(vtest\)/g)?.length, 1);
+    assert.match(contents(), /Type your message/);
+    assert.doesNotMatch(contents(), /DeepSeek API Key|sk-ordinary-key|sk-xxx/);
+  });
+}
+
 test("first run shows plain text, saves only the user key and skips setup on restart", async (t) => {
   const { app, user, project, plus, projectRoot } = setup(t);
   const h = await terminal(t, app(), 100);
@@ -142,7 +167,7 @@ for (const length of [24, 26]) {
     await h.send("  " + key + "  \r");
     assert.match(
       h.frame(),
-      length === 24 ? /即将启用DeepCode Plus订阅套餐API Key，是否继续？/ : /enable a Plus subscription API Key/
+      length === 24 ? /即将启用DeepCode Plus订阅套餐API Key，是否继续？/ : /enable a DeepCode Plus subscription API Key/
     );
     assert.doesNotMatch(h.frame(), /sk-xxx/);
     assert.match(h.frame(), length === 24 ? /否，重新输入/ : /No, re-enter API Key/);

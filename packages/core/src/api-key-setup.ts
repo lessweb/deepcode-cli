@@ -50,7 +50,7 @@ export function submitApiKey(
       cn,
       question: cn
         ? "即将启用DeepCode Plus订阅套餐API Key，是否继续？"
-        : "You're about to enable a Plus subscription API Key. Do you want to continue?",
+        : "You're about to enable a DeepCode Plus subscription API Key. Do you want to continue?",
     };
   }
   if (setup.subscriptionPlan === "on") {

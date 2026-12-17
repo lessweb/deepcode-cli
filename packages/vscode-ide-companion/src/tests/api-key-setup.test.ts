@@ -4,8 +4,60 @@ import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import vm from "node:vm";
 import { resolveCurrentSettings, verifyAndSavePlusKey, type PlusSetupDependencies } from "@vegamo/deepcode-core";
 import { ApiKeySetupController } from "../api-key-setup.js";
+
+test("standalone setup page preserves paste shortcuts and handles Escape without sending a chat message", () => {
+  const html = fs.readFileSync(new URL("../../resources/api-key-setup.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /<dialog|showModal|\.setState\(/);
+  const script = html.match(/<script nonce="[^"]+">([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  const posted: unknown[] = [];
+  class Element extends EventTarget {
+    querySelector(selector: string): Element {
+      return selector === "input" ? input : new Element();
+    }
+    getElementById() {
+      return new Element();
+    }
+    focus() {}
+    select() {}
+  }
+  const input = new Element();
+  const document = new Element();
+  const window = new EventTarget();
+  vm.runInNewContext(script, {
+    document,
+    window,
+    acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posted.push(message) }),
+  });
+  const state = (step: string) =>
+    window.dispatchEvent(Object.assign(new Event("message"), { data: { type: "apiKeySetup", step } }));
+  state("input");
+  for (const shortcut of [{ metaKey: true }, { ctrlKey: true }]) {
+    const event = Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), { key: "v", ...shortcut });
+    document.dispatchEvent(event);
+    assert.equal(event.cancelBubble, false);
+    assert.equal(event.defaultPrevented, false);
+  }
+  const paste = (text: string) => {
+    const event = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: { getData: () => text } });
+    return input.dispatchEvent(event);
+  };
+  assert.equal(paste("sk-example"), true);
+  assert.equal(paste("sk-first\nsk-second"), false);
+  for (const step of ["confirm", "verifying", "input"]) {
+    state(step);
+    const escape = Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), { key: "Escape" });
+    document.dispatchEvent(escape);
+    assert.equal(escape.defaultPrevented, true);
+  }
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(posted)),
+    ["ready", "back", "back", "skip"].map((action) => ({ type: "apiKeySetup", action }))
+  );
+});
 
 function setup(t: TestContext, checkSubscription?: PlusSetupDependencies["checkSubscription"]) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-vscode-key-"));
@@ -40,7 +92,9 @@ test("webview saves an ordinary key outside chat, preserving existing user setti
   const env = { BASE_URL: "https://u:p@example.invalid/v1?secret=test", MODEL: "existing-model" };
   fs.mkdirSync(path.dirname(user));
   fs.writeFileSync(user, JSON.stringify({ env, extra: true }));
-  controller.start();
+  assert.equal(controller.start(), true);
+  assert.equal(sent.length, 0);
+  await action("ready");
   assert.deepEqual(sent.at(-1), { type: "apiKeySetup", step: "input", endpoint: "https://example.invalid" });
   await action("submit", "  ");
   assert.match(JSON.stringify(sent.at(-1)), /Enter an API Key/);
@@ -51,7 +105,7 @@ test("webview saves an ordinary key outside chat, preserving existing user setti
   assert.equal(fs.existsSync(plus), false);
   assert.doesNotMatch(JSON.stringify(sent), /sk-regular|secret|u:p/);
   const count = sent.length;
-  controller.start();
+  assert.equal(controller.start(), false);
   await action("submit", "other");
   assert.equal(sent.length, count);
   assert.equal(resolveCurrentSettings(project).apiKey, "sk-regular");
@@ -69,7 +123,7 @@ for (const size of [24, 26]) {
     await action("submit", " " + value + " ");
     assert.match(
       JSON.stringify(sent.at(-1)),
-      size === 24 ? /即将启用DeepCode Plus订阅套餐API Key，是否继续？/ : /enable a Plus subscription API Key/
+      size === 24 ? /即将启用DeepCode Plus订阅套餐API Key，是否继续？/ : /enable a DeepCode Plus subscription API Key/
     );
     await action("back");
     await action("confirm");
@@ -86,7 +140,7 @@ for (const size of [24, 26]) {
       { type: "apiKeySetup", step: "done" },
     ]);
     const count = sent.length;
-    controller.start();
+    assert.equal(controller.start(), false);
     assert.equal(sent.length, count);
   });
 }
@@ -124,9 +178,10 @@ test("webview cancellation, failure and disposal never save Plus keys or deliver
 
 test("skipping survives ready events and never writes a key", async (t) => {
   const { controller, action, user, sent } = setup(t);
-  controller.start();
+  assert.equal(controller.start(), true);
+  await action("ready");
   await action("skip");
-  controller.start();
+  assert.equal(controller.start(), false);
   await action("submit", "ignored");
   assert.equal(sent.length, 2);
   assert.equal(fs.existsSync(user), false);
