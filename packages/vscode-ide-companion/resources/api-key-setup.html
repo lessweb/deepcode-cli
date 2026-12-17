@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src {{cspSource}}; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; form-action 'none';" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Deep Code API Key</title>
+    <link rel="stylesheet" href="{{cssUri}}" />
+  </head>
+  <body>
+    <main class="api-key-page">
+      <header><img src="{{iconUri}}" width="36" height="36" alt="" />Deep Code</header>
+      <form class="ask-user-question-form" autocomplete="off">
+        <h1 id="title" aria-live="polite">DeepSeek API Key</h1>
+        <div id="field">
+          <div class="ask-user-question-other">
+            <input type="text" aria-labelledby="title" aria-describedby="hint endpoint error"
+              placeholder="Paste your API Key here" autocomplete="off" spellcheck="false" disabled />
+          </div>
+          <div id="hint" class="ask-user-question-intro">This key is shared with the Deep Code CLI.</div>
+          <div id="endpoint" class="ask-user-question-intro" hidden></div>
+        </div>
+        <div id="error" class="ask-user-question-error" role="alert"></div>
+        <div class="api-key-actions">
+          <button class="ask-user-question-submit" type="submit" disabled>Save</button>
+          <button class="ask-user-question-submit" type="button">Skip</button>
+        </div>
+      </form>
+    </main>
+    <script nonce="{{nonce}}">
+      const vscode = acquireVsCodeApi();
+      const form = document.querySelector("form");
+      const input = form.querySelector("input");
+      const submit = form.querySelector("button[type=submit]");
+      const cancel = form.querySelector("button[type=button]");
+      const title = document.getElementById("title");
+      const endpoint = document.getElementById("endpoint");
+      const error = document.getElementById("error");
+      let step = "input";
+      let chinese = false;
+
+      function send(action, fields = {}) {
+        vscode.postMessage({ type: "apiKeySetup", action, ...fields });
+      }
+
+      window.addEventListener("message", ({ data }) => {
+        if (data?.type !== "apiKeySetup") return;
+        step = data.step;
+        if (step === "confirm") chinese = data.cn;
+        if (Object.hasOwn(data, "endpoint")) {
+          endpoint.hidden = !data.endpoint;
+          endpoint.textContent = data.endpoint ? "Custom API endpoint: " + data.endpoint : "";
+        }
+        const editing = step === "input";
+        const verifying = step === "verifying";
+        document.getElementById("field").hidden = !editing;
+        input.disabled = !editing;
+        input.readOnly = false;
+        error.textContent = data.error || "";
+        submit.hidden = verifying;
+        submit.disabled = verifying;
+        if (editing) {
+          title.textContent = "DeepSeek API Key";
+          submit.textContent = "Save";
+          cancel.textContent = "Skip";
+          input.focus();
+          input.select();
+        } else if (verifying) {
+          title.textContent = chinese ? "正在验证 Plus 订阅…" : "Verifying Plus subscription…";
+          cancel.textContent = chinese ? "取消" : "Cancel";
+          cancel.focus();
+        } else {
+          title.textContent = data.question;
+          submit.textContent = chinese ? "是" : "Yes";
+          cancel.textContent = chinese ? "否，重新输入" : "No, re-enter API Key";
+          submit.focus();
+        }
+      });
+
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        submit.disabled = true;
+        input.readOnly = true;
+        if (step === "input") send("submit", { key: input.value });
+        else send("confirm");
+      });
+      input.addEventListener("input", () => { error.textContent = ""; });
+      input.addEventListener("paste", (event) => {
+        const text = event.clipboardData?.getData("text/plain")?.trim();
+        if (text && /[\p{Cc}\u2028\u2029]/u.test(text)) {
+          event.preventDefault();
+          error.textContent = "Paste a single API Key.";
+        }
+      });
+      cancel.addEventListener("click", () => {
+        if (step === "confirm") input.value = "";
+        send(step === "input" ? "skip" : "back");
+      });
+      document.addEventListener("keydown", (event) => {
+        // Leave clipboard shortcuts to the VS Code webview host.
+        if (event.key === "Escape" && !event.isComposing) {
+          event.preventDefault();
+          send(step === "input" ? "skip" : "back");
+        } else if (step === "confirm" && ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+          event.preventDefault();
+          (document.activeElement === submit ? cancel : submit).focus();
+        }
+      });
+      send("ready");
+    </script>
+  </body>
+</html>

@@ -870,6 +870,11 @@ body {
   min-height: 56px;
   max-height: 120px;
   resize: none;
+}
+
+.ask-user-question-other textarea,
+.ask-user-question-other input {
+  min-width: 0;
   padding: 8px 10px;
   border: 1px solid var(--border-color);
   border-radius: 4px;
@@ -907,6 +912,53 @@ body {
   opacity: 0.6;
   cursor: not-allowed;
 }
+
+/* API key setup occupies the sidebar until the chat page is loaded. */
+.api-key-page {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: clamp(24px, 12vh, 96px) 20px 24px;
+  overflow-wrap: anywhere;
+}
+
+.api-key-page header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.api-key-page h1 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+.api-key-page input {
+  font: inherit;
+  width: 100%;
+}
+
+.api-key-page .ask-user-question-intro {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 8px;
+}
+
+.api-key-page .ask-user-question-error { margin: 0; }
+.api-key-page .ask-user-question-error:empty { display: none; }
+.api-key-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.api-key-actions button { flex: 1 1 auto; font-size: inherit; }
+.api-key-actions button:hover { background: var(--vscode-button-hoverBackground); }
+.api-key-actions button[type=button] {
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+}
+.api-key-actions button[type=button]:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.api-key-page :focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
 
 .ask-user-question-empty {
   color: var(--vscode-descriptionForeground);

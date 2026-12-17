@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { checkPlusSubscription, normalizePlusApiKey, writeDeepcodePlusApiKey } from "@vegamo/deepcode-core";
+import { verifyAndSavePlusKey, type PlusSetupDependencies } from "@vegamo/deepcode-core";
 
 type SetupInput = Readable & { isTTY?: boolean };
 
@@ -27,12 +27,10 @@ export function promptPlusApiKey(
 }
 
 export async function runPlusSetup(
-  dependencies: {
+  dependencies: PlusSetupDependencies & {
     input?: SetupInput;
     output?: Writable;
     errorOutput?: Writable;
-    checkSubscription?: typeof checkPlusSubscription;
-    saveKey?: (apiKey: string) => void;
   } = {}
 ): Promise<number> {
   const input = dependencies.input ?? process.stdin;
@@ -50,28 +48,9 @@ export async function runPlusSetup(
   try {
     const answer = await promptPlusApiKey(input, output, controller.signal);
     if (answer === undefined || controller.signal.aborted) return 130;
-    let key: string;
-    try {
-      key = normalizePlusApiKey(answer)!;
-    } catch {
-      fail("Invalid API Key format.");
-      return 1;
-    }
-
-    const status = await (dependencies.checkSubscription ?? checkPlusSubscription)(key, controller.signal);
-    if (controller.signal.aborted) return 130;
-    if (status !== "full ability") {
-      fail(
-        status === "api only"
-          ? "This API Key cannot use DeepCode Plus."
-          : "Unable to verify the API Key. Please try again later."
-      );
-      return 1;
-    }
-    try {
-      (dependencies.saveKey ?? writeDeepcodePlusApiKey)(key);
-    } catch {
-      fail("Unable to save the API Key. Check ~/.deepcode-plus/settings.json and its permissions.");
+    const error = await verifyAndSavePlusKey(answer, controller.signal, dependencies);
+    if (error) {
+      fail(error);
       return 1;
     }
     output.write("DeepCode Plus API Key saved.\n");
