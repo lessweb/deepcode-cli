@@ -4,6 +4,7 @@ import {
   getLlmRetryDelayMs,
   getLlmRetryAfterMs,
   isRetryableLlmError,
+  LlmFirstChunkTimeoutError,
   LlmStreamDisconnectedError,
   LlmStreamIdleTimeoutError,
   waitForLlmRetry,
@@ -60,6 +61,7 @@ test("isRetryableLlmError recognizes recoverable HTTP and transport failures", (
     true
   );
   assert.equal(isRetryableLlmError(new LlmStreamIdleTimeoutError()), true);
+  assert.equal(isRetryableLlmError(new LlmFirstChunkTimeoutError()), true);
   assert.equal(isRetryableLlmError(new LlmStreamDisconnectedError()), true);
 });
 
