@@ -349,3 +349,47 @@ test("exit restores the terminal even if printing the summary throws", { timeout
     mocked.mock.restore();
   }
 });
+
+test("a streaming answer shows the latest screen and commits the full answer once", async (t) => {
+  const finish = deferred();
+  t.after(() => finish.resolve());
+  const content = ["# AnswerStart", ...Array.from({ length: 60 }, (_, i) => "line " + i), "AnswerEnd"].join("\n");
+  const h = await harness(
+    t,
+    async () => {
+      await finish.promise;
+      return { choices: [{ message: { content } }] };
+    },
+    { rows: 24 }
+  );
+  await h.submit("write a long answer");
+  const sessionId = h.manager.getActiveSessionId()!;
+  const progress = {
+    sessionId,
+    requestId: "request",
+    startedAt: new Date(Date.now() - 5000).toISOString(),
+    estimatedTokens: 600,
+    formattedTokens: "600",
+    previewText: "duplicate",
+    streamingContent: content,
+  };
+  const transcript = () => {
+    const buffer = h.screen!.buffer.active;
+    return Array.from({ length: buffer.length }, (_, i) => buffer.getLine(i)?.translateToString(true)).join("\n");
+  };
+  (h.manager as any).onLlmStreamProgress({ ...progress, phase: "update" });
+  await h.send("");
+  assert.match(transcript(), /AnswerEnd/);
+  assert.doesNotMatch(transcript(), /AnswerStart|duplicate/);
+  await h.resize(84, 20);
+  assert.match(transcript(), /AnswerEnd/);
+  assert.doesNotMatch(transcript(), /AnswerStart|duplicate/);
+  (h.manager as any).onLlmStreamProgress({ ...progress, phase: "end" });
+  await h.send("");
+  assert.match(transcript(), /AnswerEnd/);
+  finish.resolve();
+  await h.manager.waitForSessionIdle(sessionId);
+  await h.send("");
+  assert.equal(transcript().match(/AnswerStart/g)?.length, 1);
+  assert.equal(transcript().match(/AnswerEnd/g)?.length, 1);
+});

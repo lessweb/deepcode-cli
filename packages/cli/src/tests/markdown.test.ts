@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import chalk from "chalk";
+import stringWidth from "string-width";
+import { renderStreamingAnswer } from "../ui/core/streaming-answer";
 import { renderMarkdown, renderMarkdownSegments } from "../ui";
 
 function stripAnsi(text: string): string {
@@ -105,4 +108,57 @@ test("renderMarkdown does not render tables inside code fences", () => {
   const result = stripAnsi(renderMarkdown("```md\n| A | B |\n|---|---|\n| 1 | 2 |\n```", 40));
   assert.equal(result.includes("| A | B |"), true);
   assert.equal(result.includes("┌"), false);
+});
+
+test("table cells render inline styles before measuring and wrapping in both previews and history", (t) => {
+  const level = chalk.level;
+  chalk.level = 1;
+  t.after(() => {
+    chalk.level = level;
+  });
+  const source = [
+    "| 周期＼族 | 1 | 2 | 3 | 4 |",
+    "|---|---|---|---|---|",
+    "| **2** | 3 Li 锂 | 4 Be 铍 |  |  |",
+    "| **7** | 87 Fr 钫 | 88 Ra 镭 | 89–103 锕系\\* | 104 Rf 𬬻 |",
+  ].join("\n");
+  const table = renderMarkdown(source, 32);
+  assert.ok(table.includes(chalk.bold("2")));
+  assert.ok(table.includes(chalk.bold("7")));
+  assert.ok(!table.includes("**"));
+  for (const text of ["Li", "Be", "89–103", "锕系*", "Rf", "𬬻"]) assert.ok(table.includes(text));
+  assert.deepEqual([...new Set(table.split("\n").map((line) => stringWidth(line)))], [32]);
+  assert.equal(renderStreamingAnswer(source, 36, 100), table);
+  assert.equal(renderStreamingAnswer(source, 36, 4), table.split("\n").slice(-4).join("\n"));
+});
+
+test("bold text wraps within a cell without styling padding, borders or neighboring cells", (t) => {
+  const level = chalk.level;
+  chalk.level = 1;
+  t.after(() => {
+    chalk.level = level;
+  });
+  const table = renderMarkdown("| 字 | 号 |\n|---|---|\n| **甲乙丙丁** | 1 |", 11);
+  assert.ok(table.includes("│" + chalk.bold("甲乙") + "│1   │"));
+  assert.ok(table.includes("│" + chalk.bold("丙丁") + "│    │"));
+});
+
+test("escaped asterisks stay literal in prose and cells, with code left intact", () => {
+  const source = "说明：\\* 镧系和锕系\\*，**加粗**，`\\*`。";
+  assert.equal(stripAnsi(renderMarkdown(source)), "说明：* 镧系和锕系*，加粗，\\*。");
+  const table = stripAnsi(renderMarkdown("| **系** | 标注 |\n|---|---|\n| 镧系\\* | `**1**` |", 40));
+  assert.ok(table.includes("镧系*"));
+  assert.ok(table.includes("**1**"));
+});
+
+test("a table too narrow for wide glyphs repeats the first column and preserves every cell", () => {
+  const source = "| 族 | 1 | 2 | 3 | 4 |\n|---|---|---|---|---|\n| **七** | 钫 | 镭 | 锕 | 𬬻 |";
+  const result = stripAnsi(renderMarkdown(source, 13));
+  assert.equal(result.match(/七/g)?.length, 2);
+  for (const symbol of ["钫", "镭", "锕", "𬬻"]) assert.equal(result.split(symbol).length, 2);
+  for (const section of result.split("\n┌")) {
+    const lines = (section.startsWith("┌") ? section : "┌" + section).split("\n");
+    assert.ok(stringWidth(lines[0]) <= 13);
+    assert.ok(lines.every((line) => stringWidth(line) === stringWidth(lines[0])));
+  }
 });

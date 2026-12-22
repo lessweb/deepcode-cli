@@ -58,6 +58,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       linkify: false,
       breaks: true,
     });
+    let preview: { sessionId?: string; content: string; html: string } | undefined;
     this.sessionManager = new SessionManager({
       projectRoot: this.getWorkspaceRoot(),
       loadSharp: createSharpLoader({
@@ -104,7 +105,11 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         }
         if (message.role !== "tool") {
           const reasoningContent = (message.messageParams as ReasoningMessageParams | null)?.reasoning_content;
-          message.html = this.md.render(message.content || reasoningContent || "");
+          message.html =
+            preview && preview.sessionId === message.sessionId && preview.content === message.content
+              ? preview.html
+              : this.md.render(message.content || reasoningContent || "");
+          if (preview?.sessionId === message.sessionId) preview = undefined;
         }
         this.sendMessage({
           type: "appendMessage",
@@ -129,13 +134,24 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         });
       },
       onLlmStreamProgress: (progress: LlmStreamProgress) => {
-        this.trajectory?.stream(progress);
+        const { streamingContent, ...status } = progress;
+        this.trajectory?.stream(status);
         if (!this.webviewView) {
           return;
+        }
+        if (!streamingContent) {
+          preview = undefined;
+        } else if (!preview || preview.sessionId !== progress.sessionId || preview.content !== streamingContent) {
+          preview = {
+            sessionId: progress.sessionId,
+            content: streamingContent,
+            html: this.md.render(streamingContent),
+          };
         }
         this.sendMessage({
           type: "llmStreamProgress",
           progress,
+          streamingHtml: preview?.html,
         });
       },
       onLlmRetry: (event: LlmRetryEvent) => {

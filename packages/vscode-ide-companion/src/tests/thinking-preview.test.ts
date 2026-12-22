@@ -35,3 +35,104 @@ test("webview preview never splits a grapheme when fitting a narrow space", () =
   }
   assert.equal(fit(text, measure(suffix) + 5, measure), `[...${suffix}]`);
 });
+
+test("streamed Markdown updates one bubble, hides the status preview and commits without replacing it", () => {
+  const html = fs.readFileSync(new URL("../../resources/webview.html", import.meta.url), "utf8");
+  const section = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+  const body = { innerHTML: "" };
+  const statusPreview = { hidden: false, textContent: "", getBoundingClientRect: () => ({ width: 100 }) };
+  const bubble = {
+    dataset: {} as Record<string, string>,
+    copySource: "",
+    querySelector: () => body,
+    remove: () => {
+      removed++;
+    },
+  };
+  let removed = 0;
+  let created = 0;
+  let scrolled = 0;
+  const context = vm.createContext({
+    currentThinkingBubbleElement: {
+      querySelector: (selector: string) => (selector === ".thinking-preview" ? statusPreview : null),
+    },
+    currentLlmStreamProgress: null,
+    currentLlmRetry: null,
+    currentRunningProcesses: null,
+    currentSessionId: "s",
+    streamingBubble: null,
+    lastMessageRole: "user",
+    isAtMessageBottom: () => false,
+    scrollMessages: () => {
+      scrolled++;
+    },
+    requestAnimationFrame: () => {},
+    updateAllConnectionLines: () => {},
+    messages: { children: [bubble], insertBefore: () => {} },
+    document: { createDocumentFragment: () => ({}) },
+    addBubble: (rendered: string, role: string, _meta: unknown, _connect: boolean, source: string) => {
+      assert.equal(role, "assistant");
+      created++;
+      body.innerHTML = rendered;
+      bubble.copySource = source;
+      return bubble;
+    },
+    getComputedStyle: () => ({}),
+    thinkingPreviewContext: { measureText: (text: string) => ({ width: measure(text) }) },
+    window: { fitThinkingPreview: fit },
+  });
+  vm.runInContext(
+    section("function removeStreamingBubble()", 'window.addEventListener("message"') +
+      section("function updateThinkingBubbleContent()", "const thinkingPreviewContext"),
+    context
+  );
+  const handler = section(
+    '} else if (message.type === "llmStreamProgress") {',
+    '} else if (message.type === "llmRetry") {'
+  );
+  const send = (
+    streamingContent?: string,
+    phase = "update",
+    sessionId = "s",
+    requestId = "r",
+    estimatedTokens = 1501
+  ) => {
+    context.message = {
+      type: "llmStreamProgress",
+      progress: {
+        phase,
+        sessionId,
+        requestId,
+        streamingContent,
+        estimatedTokens,
+        previewText: "status",
+        startedAt: new Date(0).toISOString(),
+      },
+      streamingHtml: streamingContent ? "<p>" + streamingContent + "</p>" : undefined,
+    };
+    vm.runInContext("(function(){ if(false){" + handler + "} })()", context);
+  };
+  send("wrong", "update", "another");
+  assert.equal(created, 0);
+  send(undefined, "update", "s", "r", 1500);
+  assert.equal(statusPreview.hidden, true);
+  send();
+  assert.equal(statusPreview.hidden, false);
+  send("partial");
+  assert.equal(statusPreview.hidden, true);
+  send(undefined, "end", "s", "old");
+  assert.equal(removed, 0);
+  send();
+  assert.equal(removed, 1);
+  assert.equal(statusPreview.hidden, false);
+  send(undefined, "start", "s", "next");
+  send("hello", "update", "s", "next");
+  send("hello world", "end", "s", "next");
+  assert.equal(body.innerHTML, "<p>hello world</p>");
+  assert.equal(bubble.copySource, "hello world");
+  vm.runInContext('addMessageBubble({role:"assistant",sessionId:"s",id:"final",content:"hello world"},true)', context);
+  assert.equal(bubble.dataset.messageId, "final");
+  assert.equal(context.streamingBubble, null);
+  assert.equal(created, 2);
+  assert.equal(scrolled, 0);
+});

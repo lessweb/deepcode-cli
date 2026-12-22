@@ -1,7 +1,7 @@
 import { isBusyCommandAllowed } from "../core/slash-commands";
 import { getCompletedProposedPlan } from "@vegamo/deepcode-core/common/plan-implementation";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Box, Text, useApp, useStdout, useWindowSize } from "ink";
+import { Box, Text, useApp, useBoxMetrics, useStdout, useWindowSize, type DOMElement } from "ink";
 import chalk from "chalk";
 import { createOpenAIClientFactory } from "@vegamo/deepcode-core";
 import type { PermissionSettingsEdit, PermissionSettingsChanges } from "@vegamo/deepcode-core";
@@ -12,6 +12,7 @@ import { SessionList } from "./SessionList";
 import { type UndoRestoreMode, type QueueUndoTarget, UndoSelector } from "./UndoSelector";
 import { StatusLine } from "../components/status-line";
 import { buildLoadingText } from "../core/loading-text";
+import { renderStreamingAnswer } from "../core/streaming-answer";
 import { writeClipboardTextAsync } from "../core/clipboard";
 import { findExpandedThinkingId } from "../core/thinking-state";
 import { WelcomeScreen } from "./WelcomeScreen";
@@ -96,6 +97,8 @@ function App({
   const { stdout, write } = useStdout();
   const terminalTitle = useMemo(() => createTerminalTitle(stdout), [stdout]);
   const { columns, rows } = useWindowSize();
+  const controlsRef = useRef<DOMElement>(null);
+  const controls = useBoxMetrics(controlsRef);
   const { mode, setMode } = useRawModeContext();
   const initialPromptSubmittedRef = useRef(false);
   const resumeSessionIdRef = useRef(false);
@@ -161,6 +164,9 @@ function App({
       getResolvedSettings: () => resolveCurrentSettings(projectRoot, settingsFile),
       renderMarkdown: (text) => text,
       onAssistantMessage: (message: SessionMessage) => {
+        if (message.role === "assistant") {
+          setStreamProgress((prev) => (prev?.sessionId === message.sessionId && prev.streamingContent ? null : prev));
+        }
         setMessages((prev) => (prev.some((item) => item.id === message.id) ? prev : [...prev, message]));
         if (rawModeRef.current === RawMode.Raw) {
           const rendered = renderMessageToStdout(message, rawModeRef.current);
@@ -192,12 +198,12 @@ function App({
         setActiveAskPermissions(entry.askPermissions);
       },
       onLlmStreamProgress: (progress) => {
+        if (progress.sessionId && progress.sessionId !== sessionManager.getActiveSessionId()) return;
         setRetryEvent(null);
-        if (progress.phase === "end") {
-          setStreamProgress(null);
-          return;
-        }
-        setStreamProgress(progress);
+        setStreamProgress((prev) => {
+          if (prev && prev.requestId !== progress.requestId && progress.phase !== "start") return prev;
+          return progress.phase === "end" && !progress.streamingContent ? null : progress;
+        });
       },
       onLlmRetry: (event) => {
         setRetryEvent(event);
@@ -1237,6 +1243,17 @@ function App({
       pendingPlanImplementation
     );
 
+  const streamingContent =
+    busy && view === "chat" && !isExiting && !showProcessStdout && streamProgress?.sessionId === activeSessionId
+      ? streamProgress?.streamingContent
+      : undefined;
+  const streamingAnswer = useMemo(
+    () =>
+      streamingContent && controls.hasMeasured
+        ? renderStreamingAnswer(streamingContent, screenWidth - 4, screenHeight - controls.height - 1)
+        : "",
+    [streamingContent, controls.hasMeasured, controls.height, screenWidth, screenHeight]
+  );
   const loadingText = useMemo(
     () =>
       compacting
@@ -1370,40 +1387,8 @@ function App({
     return <RawModeExitPrompt onExit={(prev) => handleRawModeChange(prev)} />;
   }
 
-  return (
-    <Box flexDirection="column" width={screenWidth}>
-      <StaticMessageHistory
-        key={welcomeNonce}
-        messages={staticItems}
-        width={screenWidth}
-        isExiting={isExiting}
-        onItemsRendered={handleHistoryRendered}
-      >
-        {(item, imagePreviews) => {
-          if (item.id.startsWith("__welcome__")) {
-            return (
-              <WelcomeScreen
-                key={item.id}
-                projectRoot={projectRoot}
-                settings={resolvedSettings}
-                skills={skills}
-                width={screenWidth}
-              />
-            );
-          }
-          return (
-            <MessageView
-              key={item.id}
-              message={item}
-              projectRoot={projectRoot}
-              collapsed={isCollapsedThinking(item, expandedThinkingId)}
-              width={screenWidth}
-              imagePreviews={imagePreviews}
-              permanentImages
-            />
-          );
-        }}
-      </StaticMessageHistory>
+  const chatControls = (
+    <Box ref={controlsRef} flexDirection="column" width={screenWidth}>
       {view === "chat" &&
         queuedTargets.map(({ message }) => (
           <MessageView key={message.id} message={message} projectRoot={projectRoot} width={screenWidth} />
@@ -1544,6 +1529,52 @@ function App({
           onPlanModeChange={setPlanMode}
         />
       )}
+    </Box>
+  );
+
+  return (
+    <Box flexDirection="column" width={screenWidth}>
+      <StaticMessageHistory
+        key={welcomeNonce}
+        messages={staticItems}
+        width={screenWidth}
+        isExiting={isExiting}
+        onItemsRendered={handleHistoryRendered}
+      >
+        {(item, imagePreviews) => {
+          if (item.id.startsWith("__welcome__")) {
+            return (
+              <WelcomeScreen
+                key={item.id}
+                projectRoot={projectRoot}
+                settings={resolvedSettings}
+                skills={skills}
+                width={screenWidth}
+              />
+            );
+          }
+          return (
+            <MessageView
+              key={item.id}
+              message={item}
+              projectRoot={projectRoot}
+              collapsed={isCollapsedThinking(item, expandedThinkingId)}
+              width={screenWidth}
+              imagePreviews={imagePreviews}
+              permanentImages
+            />
+          );
+        }}
+      </StaticMessageHistory>
+      {streamingAnswer ? (
+        <Box marginLeft={1} gap={1}>
+          <Text color="#229ac3">✦</Text>
+          <Box width={screenWidth - 4}>
+            <Text wrap="truncate-end">{streamingAnswer}</Text>
+          </Box>
+        </Box>
+      ) : null}
+      {chatControls}
     </Box>
   );
 }

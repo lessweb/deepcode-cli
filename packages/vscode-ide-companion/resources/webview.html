@@ -366,6 +366,7 @@
       let currentRunningProcesses = null; // 当前正在运行的进程: Record<string, { startTime: string; command: string }> | null
       let loadingUpdateTimer = null; // 定时更新loading文本的计时器
       let currentLlmStreamProgress = null;
+      let streamingBubble = null;
       let currentTokenTelemetry = null;
       let currentAskPermissions = [];
       let permissionPromptState = null;
@@ -1298,6 +1299,7 @@
             const contentDiv = document.createElement("div");
             contentDiv.className = "bubble-normal-content";
             contentDiv.innerHTML = content;
+            bubble.copySource = copySource;
 
             // 添加复制按钮
             const copyBtn = document.createElement("button");
@@ -1311,8 +1313,8 @@
             copyBtn.addEventListener("click", (e) => {
               e.stopPropagation();
               const textContent =
-                typeof copySource === "string" && copySource.length > 0
-                  ? copySource
+                typeof bubble.copySource === "string" && bubble.copySource.length > 0
+                  ? bubble.copySource
                   : contentDiv.textContent || contentDiv.innerText || "";
               vscode.postMessage({
                 type: "copyText",
@@ -2221,7 +2223,7 @@
         }
         const previewEl = currentThinkingBubbleElement.querySelector(".thinking-preview");
         const progress = currentLlmStreamProgress;
-        const showPreview = progress && progress.estimatedTokens > 1500 &&
+        const showPreview = progress && !streamingBubble && progress.estimatedTokens > 1500 &&
           Date.now() - Date.parse(progress.startedAt) >= 3000 && !currentLlmRetry &&
           (!currentRunningProcesses || Object.keys(currentRunningProcesses).length === 0);
         previewEl.textContent = "";
@@ -2294,6 +2296,7 @@
           currentSessionStatus = status;
         }
         if (!isLoading) {
+          removeStreamingBubble();
           currentLlmStreamProgress = null;
           currentLlmRetry = null;
         }
@@ -2343,6 +2346,8 @@
 
       function clearMessages() {
         messages.innerHTML = "";
+        streamingBubble = null;
+        currentLlmStreamProgress = null;
         lastMessageRole = null;
       }
 
@@ -2924,6 +2929,34 @@
         }
       });
 
+      function removeStreamingBubble() {
+        if (!streamingBubble) return;
+        streamingBubble.remove();
+        streamingBubble = null;
+        requestAnimationFrame(updateAllConnectionLines);
+      }
+
+      function updateStreamingBubble(progress, html) {
+        if (!progress.streamingContent || typeof html !== "string") {
+          removeStreamingBubble();
+          return;
+        }
+        const follow = isAtMessageBottom();
+        if (!streamingBubble) {
+          // Build offscreen so a provisional answer does not change the committed message order.
+          const fragment = document.createDocumentFragment();
+          streamingBubble = addBubble(html, "assistant", null, true, progress.streamingContent, fragment);
+          messages.insertBefore(streamingBubble, currentThinkingBubbleElement);
+        } else if (streamingBubble.copySource !== progress.streamingContent) {
+          streamingBubble.querySelector(".bubble-normal-content").innerHTML = html;
+          streamingBubble.copySource = progress.streamingContent;
+        } else {
+          return;
+        }
+        if (follow) scrollMessages(messages.scrollHeight);
+        requestAnimationFrame(updateAllConnectionLines);
+      }
+
       function addMessageBubble(msg, shouldConnect, fragment = null) {
         const existing = !fragment && msg.id && Array.from(messages.children).find((bubble) => bubble.dataset.messageId === msg.id);
         if (existing && (!existing.dataset.preparing || msg.preparing)) return;
@@ -2943,7 +2976,15 @@
           }
           if (existing) existing.replaceWith(bubble);
         } else if (msg.role === "assistant") {
-          bubble = addBubble(msg.html || msg.content, "assistant", msg.meta, shouldConnect, msg.content || "", fragment);
+          if (!fragment && streamingBubble && currentLlmStreamProgress?.sessionId === msg.sessionId &&
+              !msg.meta?.asThinking && streamingBubble.copySource === msg.content) {
+            bubble = streamingBubble;
+            streamingBubble = null;
+            lastMessageRole = "assistant";
+          } else {
+            if (!fragment) removeStreamingBubble();
+            bubble = addBubble(msg.html || msg.content, "assistant", msg.meta, shouldConnect, msg.content || "", fragment);
+          }
         } else if (msg.role === "tool") {
           bubble = addBubble(msg.content, "tool", msg.meta, shouldConnect, "", fragment);
         }
@@ -3211,14 +3252,11 @@
           if (progress.sessionId && currentSessionId && progress.sessionId !== currentSessionId) {
             return;
           }
-          if (progress.phase === "end") {
-            if (currentLlmStreamProgress && currentLlmStreamProgress.requestId === progress.requestId) {
-              currentLlmStreamProgress = null;
-            }
-          } else {
-            currentLlmRetry = null;
-            currentLlmStreamProgress = progress;
-          }
+          if (currentLlmStreamProgress && currentLlmStreamProgress.requestId !== progress.requestId &&
+              progress.phase !== "start") return;
+          currentLlmRetry = null;
+          currentLlmStreamProgress = progress.phase === "end" && !progress.streamingContent ? null : progress;
+          updateStreamingBubble(progress, message.streamingHtml);
           updateThinkingBubbleContent();
         } else if (message.type === "llmRetry") {
           const event = message.event || null;

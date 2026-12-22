@@ -9,7 +9,7 @@ import sharp from "sharp";
 import { GitFileHistory } from "../common/file-history";
 import { clearSessionState } from "../common/state";
 import { getSystemPrompt } from "../prompt";
-import { getProjectCode, SessionManager, type SessionMessage } from "../session";
+import { getProjectCode, SessionManager, type LlmStreamProgress, type SessionMessage } from "../session";
 import { withPlusSubscription, type PlusSubscriptionStatus } from "../common/plus-subscription";
 import type { MultimodalMode } from "../common/model-capabilities";
 
@@ -5754,4 +5754,93 @@ test("global history records user submissions once and ignores replay, system an
   assert.ok(entries.every((entry) => entry.session_id === sessionId));
   assert.equal(injected.meta.isToolFollowUp, true);
   manager.dispose();
+});
+
+test("only assistant content crossing 500 estimated tokens streams, with a final flush and one saved answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  setHomeDir(createTempDir("deepcode-preview-home-"));
+  const events: LlmStreamProgress[] = [];
+  const prefix = "中".repeat(833); // 499.8 tokens
+  const client = {
+    chat: {
+      completions: {
+        async *create() {
+          yield { choices: [{ delta: { reasoning_content: "想".repeat(1000) } }] };
+          yield { choices: [{ delta: { content: prefix } }] };
+          assert.ok(events.every((event) => event.streamingContent === undefined));
+          yield { choices: [{ delta: { content: "a", tool_calls: [] } }] };
+          assert.equal(events.at(-1)?.streamingContent, prefix + "a");
+          yield { choices: [{ delta: { content: "b" } }] };
+          yield { choices: [{ delta: { content: "c" } }] };
+          t.mock.timers.tick(99);
+          assert.equal(events.at(-1)?.streamingContent, prefix + "a");
+          t.mock.timers.tick(1);
+          assert.equal(events.at(-1)?.streamingContent, prefix + "abc");
+          yield { choices: [{ delta: { content: "d" }, finish_reason: "stop" }] };
+        },
+      },
+    },
+  };
+  const manager = new SessionManager({
+    projectRoot: createTempDir("deepcode-preview-workspace-"),
+    createOpenAIClient: () => ({ client: client as any, model: "test-model", thinkingEnabled: false }),
+    getResolvedSettings: () => ({ model: "test-model" }),
+    renderMarkdown: (text) => text,
+    onAssistantMessage: () => {},
+    onLlmStreamProgress: (event) => events.push(event),
+  });
+  const id = await manager.createSession({ text: "" });
+  t.mock.timers.tick(200);
+  assert.equal(events.at(-1)?.phase, "end");
+  assert.equal(events.at(-1)?.streamingContent, prefix + "abcd");
+  assert.deepEqual(
+    manager
+      .listSessionMessages(id)
+      .filter((m) => m.role === "assistant")
+      .map((m) => m.content),
+    [prefix + "abcd"]
+  );
+});
+
+test("tool calls block or retract snapshots, and failed or internal requests leave no preview", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const events: LlmStreamProgress[] = [];
+  const manager = new SessionManager({
+    projectRoot: process.cwd(),
+    createOpenAIClient: () => ({ client: null, model: "test-model", thinkingEnabled: false }),
+    getResolvedSettings: () => ({ model: "test-model" }),
+    renderMarkdown: (text) => text,
+    onAssistantMessage: () => {},
+    onLlmStreamProgress: (event) => events.push(event),
+  });
+  const content = "a".repeat(1700);
+  const tool_calls = [{ index: 0, id: "tool" }];
+  async function run(deltas: Record<string, unknown>[], enabled = true, fail = false) {
+    events.length = 0;
+    const client = {
+      chat: {
+        completions: {
+          async *create() {
+            for (const delta of deltas) yield { choices: [{ delta }] };
+            if (fail) throw new Error("invalid response");
+            yield { choices: [{ finish_reason: "stop" }] };
+          },
+        },
+      },
+    };
+    const result = (manager as any).createChatCompletionStream(client, {}, undefined, "s", undefined, enabled);
+    if (fail) await assert.rejects(result, /invalid response/);
+    else await result;
+    t.mock.timers.tick(200);
+    assert.equal(events.at(-1)?.phase, "end");
+    assert.equal(events.at(-1)?.streamingContent, undefined);
+    return events.filter((e) => e.streamingContent).length;
+  }
+  assert.equal(await run([{ content, tool_calls }]), 0);
+  assert.equal(await run([{ tool_calls }, { content }]), 0);
+  assert.equal(await run([{ content }, { content: "more" }, { tool_calls }, { content }]), 1);
+  assert.equal(events[2]?.phase, "update");
+  assert.equal(events[2]?.streamingContent, undefined);
+  assert.equal(await run([{ content }], false), 0);
+  assert.equal(await run([{ content }, { content: "more" }], true, true), 1);
 });

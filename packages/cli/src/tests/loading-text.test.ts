@@ -126,6 +126,10 @@ test("loading preview requires more than 1500 tokens and preserves status priori
   const input = { progress: previewProgress, now: previewNow, screenWidth: 100 };
   assert.equal(buildLoadingText(input), `${previewStatus} [latest text]`);
   assert.equal(buildLoadingText({ ...input, progress: { ...previewProgress, estimatedTokens: 1500 } }), previewStatus);
+  assert.equal(
+    buildLoadingText({ ...input, progress: { ...previewProgress, streamingContent: "answer" } }),
+    previewStatus
+  );
   assert.equal(buildLoadingText({ ...input, progress: { ...previewProgress, previewText: "" } }), previewStatus);
   assert.equal(buildLoadingText({ ...input, now: previewNow - 4000 }), "Thinking...");
   assert.equal(

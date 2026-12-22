@@ -451,6 +451,7 @@ export type LlmStreamProgress = {
   estimatedTokens: number;
   formattedTokens: string;
   previewText?: string;
+  streamingContent?: string;
   phase: "start" | "update" | "end";
 };
 
@@ -633,7 +634,8 @@ export class SessionManager {
     estimatedTokens: number,
     phase: LlmStreamProgress["phase"],
     sessionId?: string,
-    previewText?: string
+    previewText?: string,
+    streamingContent?: string
   ): void {
     this.onLlmStreamProgress?.({
       requestId,
@@ -642,6 +644,7 @@ export class SessionManager {
       estimatedTokens: Math.round(estimatedTokens),
       formattedTokens: this.formatEstimatedTokens(estimatedTokens),
       previewText: this.formatStreamPreview(previewText),
+      streamingContent,
       phase,
     });
   }
@@ -758,7 +761,8 @@ export class SessionManager {
     request: Record<string, unknown>,
     options?: Record<string, unknown>,
     sessionId?: string,
-    debug?: ChatCompletionDebugOptions
+    debug?: ChatCompletionDebugOptions,
+    streamAssistant = false
   ): Promise<{
     choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
     usage?: ModelUsage | null;
@@ -767,7 +771,15 @@ export class SessionManager {
     const signal = options?.signal as AbortSignal | undefined;
     for (let retryCount = 0; ; retryCount += 1) {
       try {
-        return await this.createChatCompletionStreamAttempt(client, request, options, sessionId, debug, requestId);
+        return await this.createChatCompletionStreamAttempt(
+          client,
+          request,
+          options,
+          sessionId,
+          debug,
+          requestId,
+          streamAssistant
+        );
       } catch (error) {
         if (signal?.aborted || retryCount >= MAX_LLM_RETRIES || !isRetryableLlmError(error)) {
           throw error;
@@ -800,7 +812,8 @@ export class SessionManager {
     options: Record<string, unknown> | undefined,
     sessionId: string | undefined,
     debug: ChatCompletionDebugOptions | undefined,
-    requestId: string
+    requestId: string,
+    streamAssistant: boolean
   ): Promise<{
     choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
     usage?: ModelUsage | null;
@@ -930,13 +943,32 @@ export class SessionManager {
     >();
 
     let previewText = "";
-    const trackText = (value: unknown, includeInPreview = false) => {
+    let contentTokens = 0;
+    let lastSnapshotAt: number | undefined;
+    let snapshotTimer: ReturnType<typeof setTimeout> | undefined;
+    let succeeded = false;
+    const publishSnapshot = () => {
+      snapshotTimer = undefined;
+      lastSnapshotAt = Date.now();
+      this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "update", sessionId, undefined, content);
+    };
+    const trackText = (value: unknown, source?: "content" | "reasoning") => {
       if (typeof value !== "string" || value.length === 0) {
         return;
       }
-      estimatedTokens += this.estimateStreamTokens(value);
-      if (includeInPreview) {
+      const tokens = this.estimateStreamTokens(value);
+      estimatedTokens += tokens;
+      if (source === "content") contentTokens += tokens;
+      if (source) {
         previewText += value;
+      }
+      if (streamAssistant && contentTokens > 500) {
+        if (snapshotTimer === undefined) {
+          const delay = lastSnapshotAt === undefined ? 0 : 100 - (Date.now() - lastSnapshotAt);
+          if (delay <= 0) publishSnapshot();
+          else snapshotTimer = setTimeout(publishSnapshot, delay);
+        }
+        return;
       }
       this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "update", sessionId, previewText);
     };
@@ -969,16 +1001,25 @@ export class SessionManager {
             continue;
           }
 
+          // A tool delta can arrive with the first long text or after a provisional answer.
+          const rawToolCalls = delta.tool_calls;
+          if (streamAssistant && Array.isArray(rawToolCalls) && rawToolCalls.length > 0) {
+            streamAssistant = false;
+            clearTimeout(snapshotTimer);
+            if (lastSnapshotAt !== undefined) {
+              this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "update", sessionId, previewText);
+            }
+          }
           const contentDelta = delta.content;
           if (typeof contentDelta === "string") {
             content += contentDelta;
-            trackText(contentDelta, true);
+            trackText(contentDelta, "content");
           }
 
           const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
           if (typeof reasoningDelta === "string") {
             reasoningContent += reasoningDelta;
-            trackText(reasoningDelta, true);
+            trackText(reasoningDelta, "reasoning");
           }
 
           if (typeof delta.refusal === "string") {
@@ -986,7 +1027,6 @@ export class SessionManager {
             trackText(delta.refusal);
           }
 
-          const rawToolCalls = delta.tool_calls;
           if (Array.isArray(rawToolCalls)) {
             for (const rawToolCall of rawToolCalls) {
               if (!isUsageRecord(rawToolCall)) {
@@ -1022,6 +1062,7 @@ export class SessionManager {
       if (!streamCompleted) {
         throw new LlmStreamDisconnectedError();
       }
+      succeeded = true;
     } catch (error) {
       const streamError = idleTimedOut ? new LlmStreamIdleTimeoutError() : error;
       if (this.isAbortLikeError(streamError)) throw streamError;
@@ -1050,7 +1091,9 @@ export class SessionManager {
       throw streamError;
     } finally {
       clearAttempt();
-      this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "end", sessionId);
+      clearTimeout(snapshotTimer);
+      const finalContent = succeeded && streamAssistant && lastSnapshotAt !== undefined ? content : undefined;
+      this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "end", sessionId, undefined, finalContent);
     }
 
     const toolCalls = Array.from(toolCallsByIndex.entries())
@@ -2294,7 +2337,8 @@ ${agentInstructions}
           location,
           baseURL,
           params: { temperature, thinkingEnabled, reasoningEffort },
-        }
+        },
+        extra.compaction !== true
       );
     try {
       return await request();

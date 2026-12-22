@@ -1,4 +1,6 @@
 import chalk from "chalk";
+import stringWidth from "string-width";
+import wrapAnsi from "wrap-ansi";
 
 /**
  * A rendered piece of markdown.  Consumers should use `wrap="truncate-end"` for
@@ -187,41 +189,6 @@ function flushTextOnly(buffer: string[], tableRows: string[][]): TableBlock[] {
 }
 
 // ---------------------------------------------------------------------------
-// Terminal visual width (CJK / emoji = 2 cols, ASCII = 1)
-// ---------------------------------------------------------------------------
-
-function visualWidth(text: string): number {
-  let w = 0;
-  for (const ch of text) {
-    if (ch.length >= 2) {
-      w += 2;
-      continue;
-    }
-    const code = ch.codePointAt(0) ?? ch.charCodeAt(0);
-    w += isWideChar(code) ? 2 : 1;
-  }
-  return w;
-}
-
-function isWideChar(code: number): boolean {
-  return (
-    (code >= 0x1100 && code <= 0x115f) || // Hangul Jamo
-    (code >= 0x2329 && code <= 0x232a) || // Misc technical
-    (code >= 0x2e80 && code <= 0xa4cf) || // CJK Radicals, Kangxi, CJK all
-    (code >= 0xac00 && code <= 0xd7af) || // Hangul Syllables
-    (code >= 0xf900 && code <= 0xfaff) || // CJK Compat
-    (code >= 0xfe10 && code <= 0xfe6f) || // CJK Compat Forms
-    (code >= 0xff00 && code <= 0xffe6) || // Fullwidth
-    (code >= 0x20000 && code <= 0x3fffd) || // CJK Ext B+
-    (code >= 0x1f300 && code <= 0x1faff) || // Emoji & pictographs
-    (code >= 0x2600 && code <= 0x27bf) || // Misc Symbols
-    (code >= 0x2300 && code <= 0x23ff) || // Misc Technical
-    (code >= 0x2b00 && code <= 0x2bff) || // Misc Symbols & Arrows
-    (code >= 0x1f000 && code <= 0x1f02f) // Mahjong & Domino
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Table rendering
 // ---------------------------------------------------------------------------
 
@@ -229,33 +196,42 @@ function renderTableBorder(rows: string[][], maxWidth?: number): string {
   if (rows.length === 0) return "";
 
   const colCount = rows[0].length;
-  const normalizedRows = rows.map((row) =>
-    Array.from({ length: colCount }, (_, i) => {
-      return row[i] ?? "";
-    })
-  );
-  const calcW = (cs: number[]) => cs.reduce((a, b) => a + b + 2, 0) + cs.length + 1;
+  const effectiveMax = maxWidth ?? 120;
+  // Each column needs room for a wide glyph and its border. Keep the row label
+  // visible in every section if even an unpadded table cannot fit.
+  const maxColumns = Math.max(2, Math.floor((effectiveMax - 1) / 3));
+  if (colCount > maxColumns) {
+    const sections: string[] = [];
+    for (let start = 1; start < colCount; start += maxColumns - 1) {
+      const group = rows.map((row) => [row[0], ...row.slice(start, start + maxColumns - 1)]);
+      sections.push(renderTableBorder(group, effectiveMax));
+    }
+    return sections.join("\n");
+  }
+  const normalizedRows = rows.map((row) => Array.from({ length: colCount }, (_, i) => renderInlineSpans(row[i] ?? "")));
 
   // Natural width per column, measured as terminal cells rather than UTF-16 units.
   const natural: number[] = Array.from({ length: colCount }, (_, i) => {
     const texts = normalizedRows.map((r) => r[i] ?? "");
-    const maxLine = Math.max(4, ...texts.map((t) => visualWidth(t)));
+    const maxLine = Math.max(4, ...texts.map((t) => stringWidth(t)));
     return maxLine;
   });
 
   // Keep minimums small so long CJK text or unbroken tokens can wrap by character.
   const minWidths: number[] = Array.from({ length: colCount }, (_, i) => {
-    const headerWidth = visualWidth(normalizedRows[0]?.[i] ?? "");
+    const headerWidth = stringWidth(normalizedRows[0]?.[i] ?? "");
     const labelColumn = natural[i] <= 12;
     const minReadable = labelColumn ? natural[i] : Math.max(4, Math.min(headerWidth, 12));
     return Math.min(natural[i], minReadable);
   });
 
+  // Reclaim padding in dense tables before breaking short labels and numbers.
+  const paddedWidth = minWidths.reduce((sum, width) => sum + Math.min(width, 6) + 3, 1);
+  const padding = effectiveMax >= paddedWidth ? " " : "";
+  const calcW = (cs: number[]) => cs.reduce((sum, w) => sum + w + 2 * padding.length + 1, 1);
   let colWidths: number[];
   const totalNatural = calcW(natural);
   const totalMin = calcW(minWidths);
-
-  const effectiveMax = maxWidth ?? 120; // default to a generous terminal width
 
   if (totalNatural <= effectiveMax) {
     // Content fits comfortably — use natural widths and grow to fill available space
@@ -276,8 +252,12 @@ function renderTableBorder(rows: string[][], maxWidth?: number): string {
     }
   } else if (totalMin >= effectiveMax) {
     colWidths = [...minWidths];
-    while (calcW(colWidths) > effectiveMax && colWidths.some((w) => w > 1)) {
-      const widest = colWidths.reduce((maxIdx, width, idx) => (width > colWidths[maxIdx] ? idx : maxIdx), 0);
+    while (calcW(colWidths) > effectiveMax && colWidths.some((w) => w > 2)) {
+      // When widths tie, leave the extra space to the longer labels.
+      const widest = colWidths.reduce((maxIdx, width, idx) => {
+        if (width === colWidths[maxIdx]) return natural[idx] < natural[maxIdx] ? idx : maxIdx;
+        return width > colWidths[maxIdx] ? idx : maxIdx;
+      }, 0);
       colWidths[widest]--;
     }
   } else {
@@ -304,60 +284,30 @@ function renderTableBorder(rows: string[][], maxWidth?: number): string {
     }
   }
 
-  // Word-wrap a single cell
-  const wrapCell = (text: string, width: number): string[] => {
-    if (!text) return [""];
-    const lines: string[] = [];
-    let cur = "";
-    const flush = () => {
-      if (cur.trim()) lines.push(cur.replace(/\s+$/, ""));
-      cur = "";
-    };
-
-    for (const ch of text) {
-      const cw = visualWidth(ch);
-      if (visualWidth(cur) + cw > width) {
-        const lastSpace = cur.lastIndexOf(" ");
-        if (lastSpace > width / 3) {
-          const carry = cur.slice(lastSpace + 1);
-          cur = cur.slice(0, lastSpace);
-          flush();
-          cur = carry + ch;
-        } else {
-          flush();
-          cur = ch;
-        }
-      } else {
-        cur += ch;
-      }
-    }
-    if (cur.trim()) lines.push(cur.replace(/\s+$/, ""));
-    return lines.length > 0 ? lines : [""];
-  };
-
-  const wrapped = normalizedRows.map((r) => r.map((c, ci) => wrapCell(c, colWidths[ci])));
+  // Wrap styled cells independently so an ANSI style never spills into a border or adjacent cell.
+  const wrapped = normalizedRows.map((row) =>
+    row.map((cell, i) =>
+      stringWidth(cell) <= colWidths[i] ? [cell] : wrapAnsi(cell, colWidths[i], { hard: true }).split("\n")
+    )
+  );
   const heights = wrapped.map((wr) => Math.max(1, ...wr.map((lines) => lines.length)));
 
-  const pad = (s: string, w: number) => s + " ".repeat(Math.max(0, w - visualWidth(s)));
+  const pad = (s: string, w: number) => s + " ".repeat(Math.max(0, w - stringWidth(s)));
 
-  const top = "┌" + colWidths.map((w) => "─".repeat(w + 2)).join("┬") + "┐";
-  const hdr = "├" + colWidths.map((w) => "─".repeat(w + 2)).join("┼") + "┤";
-  const sep = "├" + colWidths.map((w) => "─".repeat(w + 2)).join("┼") + "┤";
-  const bot = "└" + colWidths.map((w) => "─".repeat(w + 2)).join("┴") + "┘";
-
-  const out: string[] = [top];
+  const edges = colWidths.map((w) => "─".repeat(w + 2 * padding.length));
+  const sep = "├" + edges.join("┼") + "┤";
+  const out: string[] = ["┌" + edges.join("┬") + "┐"];
 
   for (let ri = 0; ri < wrapped.length; ri++) {
     const h = heights[ri];
     for (let li = 0; li < h; li++) {
-      const line = wrapped[ri].map((cellLines, ci) => " " + pad(cellLines[li] ?? "", colWidths[ci]) + " ");
+      const line = wrapped[ri].map((cellLines, ci) => padding + pad(cellLines[li] ?? "", colWidths[ci]) + padding);
       out.push("│" + line.join("│") + "│");
     }
-    if (ri === 0 && rows.length > 1) out.push(hdr);
-    else if (ri < rows.length - 1) out.push(sep);
+    if (ri < rows.length - 1) out.push(sep);
   }
 
-  out.push(bot);
+  out.push("└" + edges.join("┴") + "┘");
   return out.join("\n");
 }
 
@@ -419,8 +369,8 @@ function renderInlineSpans(text: string): string {
 
 function renderEmphasisSpans(text: string): string {
   let result = text;
-  result = result.replace(/\*\*([^*]+)\*\*/g, (_, inner) => chalk.bold(inner));
-  result = result.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, (_, inner) => chalk.italic(inner));
+  result = result.replace(/(?<!\\)\*\*((?:\\.|[^*\\])+)\*\*/g, (_, inner) => chalk.bold(inner));
+  result = result.replace(/(?<![\\*])\*((?:\\.|[^*\\])+)\*(?!\*)/g, (_, inner) => chalk.italic(inner));
   result = result.replace(/(?<![\p{L}\p{N}_])_([^_\n]+)_(?![\p{L}\p{N}_])/gu, (_, inner) => chalk.italic(inner));
-  return result;
+  return result.replace(/\\\*/g, "*");
 }

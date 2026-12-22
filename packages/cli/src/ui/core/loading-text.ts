@@ -44,7 +44,12 @@ export function buildLoadingText(input: LoadingTextInput): string {
   const tokens = progress.formattedTokens || "0";
   const status = `Thinking... (${elapsedSeconds}s) · ↓ ${tokens} tokens`;
   const preview = progress.previewText;
-  if (progress.estimatedTokens <= 1500 || !preview || (input.screenWidth ?? 0) < MIN_PREVIEW_TERMINAL_WIDTH) {
+  if (
+    progress.streamingContent ||
+    progress.estimatedTokens <= 1500 ||
+    !preview ||
+    (input.screenWidth ?? 0) < MIN_PREVIEW_TERMINAL_WIDTH
+  ) {
     return status;
   }
   const available = (input.screenWidth ?? 0) - 28 - stringWidth(status) - 3; // Space and brackets.
