@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
 import {
   handleWebviewMessage,
   loadSession,
@@ -188,6 +190,157 @@ test("interrupt calls interruptActiveSession", async () => {
   const handled = await handleWebviewMessage({ type: "interrupt" }, deps);
   assert.equal(handled, true);
   assert.ok(interrupted, "interruptActiveSession should be called");
+});
+
+function interruptComposer(sessionId: string | null) {
+  const html = fs.readFileSync(new URL("../../resources/webview.html", import.meta.url), "utf8");
+  function section(start: string, end: string) {
+    const from = html.indexOf(start);
+    const to = html.indexOf(end, from);
+    assert.ok(from >= 0 && to > from);
+    return html.slice(from, to);
+  }
+  const sent: unknown[] = [];
+  let pressEscape!: () => void;
+  const state = {
+    document: {
+      addEventListener(type: string, listener: (event: unknown) => void) {
+        assert.equal(type, "keydown");
+        pressEscape = () => listener({ key: "Escape", preventDefault() {} });
+      },
+    },
+    undoDialog: { open: false },
+    sessionDropdown: { classList: { contains: () => false } },
+    currentSessionId: sessionId,
+    currentSessionStatus: "pending",
+    editingQueue: null,
+    undoRequest: null,
+    composerState: { planMode: false },
+    selectedSkills: [] as unknown[],
+    images: [] as string[],
+    selection: [] as number[],
+    focused: false,
+    promptInput: {
+      value: "",
+      readOnly: false,
+      focus: () => {
+        state.focused = true;
+      },
+      setSelectionRange: (start: number, end: number) => {
+        state.selection = [start, end];
+      },
+    },
+    getAttachedImageUrls: () => state.images,
+    attachmentManager: {
+      setImageUrls: (urls: string[]) => {
+        state.images = urls;
+      },
+    },
+    vscode: { postMessage: (message: unknown) => sent.push(message) },
+    crypto: globalThis.crypto,
+    setLoading() {},
+    renderSkillsTags() {},
+    renderPlanMode() {},
+    updateComposerInput() {},
+    renderUndo() {},
+    closeUndo() {},
+    isProcessing: () => true,
+  };
+  const context = vm.createContext(state);
+  vm.runInContext(
+    section("function composerDraft()", "function closeUndo()") +
+      section("function interruptRequest()", "// Restore the draft belonging") +
+      section("function sendPrompt(", 'sessionSelector.addEventListener("click"'),
+    context
+  );
+  const result = section('if (message.type === "undoResult")', 'if (message.type === "planImplementation")');
+  return {
+    state,
+    interrupt(stopButton = false) {
+      if (stopButton) vm.runInContext("sendPrompt(false)", context);
+      else pressEscape();
+      return sent.at(-1);
+    },
+    receive(message: unknown) {
+      vm.runInContext(`(function(message) { ${result} })(reply)`, Object.assign(context, { reply: message }));
+    },
+  };
+}
+
+for (const fresh of [false, true]) {
+  test(`${fresh ? "initial" : "existing"} session interrupt restores the preparing draft and keeps later prompts`, async () => {
+    const deps = createDeps();
+    const manager = deps.sessionManager;
+    const composer = interruptComposer(fresh ? null : "session-1");
+    const content = {
+      text: "first\n第二行",
+      imageUrls: ["file:///image.png"],
+      skills: [{ name: "demo", description: "demo", path: "demo/SKILL.md" }],
+      planMode: true,
+    };
+    const first = manager.enqueuePrompt("session-1", content);
+    const later = manager.enqueuePrompt("session-1", { text: "later" });
+    manager.getPreparingPromptId = () => first.id;
+    manager.interruptActiveSession = () => {
+      manager.getPreparingPromptId = () => undefined;
+      manager.getQueuePausedReason = () => "interrupted";
+    };
+    await handleWebviewMessage(composer.interrupt(!fresh), deps);
+    assert.equal(composer.state.promptInput.readOnly, true);
+    if (fresh) composer.state.currentSessionId = "session-1";
+    composer.receive(deps.messages.find((msg: any) => msg.type === "undoResult"));
+    const { state } = composer;
+    assert.equal(state.promptInput.readOnly, false);
+    assert.equal(state.promptInput.value, content.text);
+    assert.deepEqual(state.selection, [content.text.length, content.text.length]);
+    assert.equal(state.focused, true);
+    assert.deepEqual(state.images, content.imageUrls);
+    assert.deepEqual(state.selectedSkills, content.skills);
+    assert.equal(state.composerState.planMode, true);
+    assert.equal(state.editingQueue, null);
+    assert.deepEqual(manager.listQueuedMessages("session-1"), [later]);
+    const snapshot = deps.messages.at(-1) as any;
+    assert.equal(snapshot.preparing, undefined);
+    assert.deepEqual(snapshot.queued, [later]);
+  });
+}
+
+test("Escape before the first session status restores the initial submission without a preparing ID", async () => {
+  const deps = createDeps();
+  const manager = deps.sessionManager;
+  const composer = interruptComposer(null);
+  manager.setActiveSessionId(null);
+  manager.handleUserPrompt = async (content) => {
+    manager.setActiveSessionId("session-1");
+    manager.enqueuePrompt("session-1", content);
+    postUndoState(manager, deps.postMessage);
+    await handleWebviewMessage(composer.interrupt(), deps);
+    composer.receive(deps.messages.find((msg: any) => msg.type === "undoResult"));
+  };
+  await handleWebviewMessage({ type: "userPrompt", prompt: "first prompt" }, deps);
+  assert.equal(composer.state.promptInput.value, "first prompt");
+  assert.deepEqual(manager.listQueuedMessages("session-1"), []);
+});
+
+test("interrupt protects an existing draft, an edit, and pending prompts during model execution", async () => {
+  for (const mode of ["text", "image", "skill", "editing", "model"]) {
+    const deps = createDeps();
+    const manager = deps.sessionManager;
+    const queued = manager.enqueuePrompt("session-1", { text: "queued" });
+    if (mode !== "model") manager.getPreparingPromptId = () => queued.id;
+    const composer = interruptComposer("session-1");
+    const { state } = composer;
+    if (mode === "text") state.promptInput.value = "my draft";
+    if (mode === "image") state.images.push("file:///image.png");
+    if (mode === "skill") state.selectedSkills.push({ name: "demo" });
+    if (mode === "editing") await undoAction(deps, "edit", { id: queued.id });
+    await handleWebviewMessage(composer.interrupt(), deps);
+    const reply = deps.messages.find((msg: any) => msg.type === "undoResult" && msg.action === "withdraw");
+    if (reply) composer.receive(reply);
+    assert.equal(state.promptInput.readOnly, false);
+    assert.equal(state.promptInput.value, mode === "text" ? "my draft" : "");
+    assert.deepEqual(manager.listQueuedMessages("session-1"), [queued]);
+  }
 });
 
 test("createNewSession clears active session and sends initializeEmpty", async () => {

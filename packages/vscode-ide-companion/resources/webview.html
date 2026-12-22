@@ -462,6 +462,7 @@
         renderPlanMode();
         updateComposerInput();
         promptInput.focus();
+        promptInput.setSelectionRange(promptInput.value.length, promptInput.value.length);
       }
       function endQueueEdit() {
         const draft = savedQueueDraft;
@@ -2637,6 +2638,17 @@
         }
       });
 
+      function interruptRequest() {
+        const empty = !promptInput.value && !getAttachedImageUrls().length && !selectedSkills.length;
+        if (empty && !editingQueue && !undoRequest) {
+          requestUndo("withdraw", null, undefined, "interrupt");
+        } else {
+          vscode.postMessage({ type: "interrupt" });
+        }
+        currentSessionStatus = "interrupted";
+        setLoading(false, currentSessionStatus);
+      }
+
       // 按 Escape 关闭下拉框或中断当前请求
       document.addEventListener("keydown", (event) => {
         if (event.key !== "Escape") {
@@ -2665,9 +2677,7 @@
         }
         if (isProcessing()) {
           event.preventDefault();
-          vscode.postMessage({ type: "interrupt" });
-          currentSessionStatus = "interrupted";
-          setLoading(false, currentSessionStatus);
+          interruptRequest();
         }
       });
 
@@ -2731,10 +2741,7 @@
         if (undoRequest) return;
         // 如果正在处理，则中断（不检查输入框内容）
         if (isProcessing() && fromKeyboard !== true) {
-          vscode.postMessage({ type: "interrupt" });
-          // 立即更新本地状态为 interrupted
-          currentSessionStatus = "interrupted";
-          setLoading(false, currentSessionStatus);
+          interruptRequest();
           return;
         }
 
@@ -2982,7 +2989,9 @@
           if (!request || request.requestId !== message.requestId || request.sessionId !== message.sessionId) return;
           undoRequest = null;
           promptInput.readOnly = false;
-          if (message.sessionId !== currentSessionId) return;
+          // The first sessionStatus may have arrived while the interrupt was in flight.
+          const newSession = request.action === "withdraw" && request.sessionId === null && message.activeSessionId === currentSessionId;
+          if (message.sessionId !== currentSessionId && !newSession) return;
           if (message.ok) {
             if (request.action === "edit") {
               savedQueueDraft = request.before;

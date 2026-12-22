@@ -221,9 +221,32 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
   }
 
   if (msg.type === "interrupt") {
+    const sessionId = sessionManager.getActiveSessionId();
+    const withdraw = msg.action === "withdraw";
+    // A new conversation can still be waiting for its first sessionStatus.
+    const canWithdraw =
+      withdraw &&
+      (msg.sessionId === null || msg.sessionId === sessionId) &&
+      !compactions.has(sessionManager) &&
+      !queueEdits.has(sessionManager);
+    // Capture the same prompt shown as preparing before interruption pauses the queue.
+    const preparing = canWithdraw ? readQueueState(sessionManager).preparing : undefined;
     pendingPlans.delete(sessionManager);
     compactions.get(sessionManager)?.abort();
     sessionManager.interruptActiveSession();
+    if (withdraw) {
+      const removed = preparing && sessionManager.removeQueuedMessage(preparing.sessionId, preparing.id);
+      postMessage({
+        type: "undoResult",
+        requestId: msg.requestId,
+        sessionId: msg.sessionId,
+        activeSessionId: sessionId,
+        action: msg.action,
+        ok: Boolean(removed),
+        draft: removed ? preparing.content : undefined,
+      });
+      postUndoState(sessionManager, postMessage);
+    }
     return true;
   }
 
@@ -714,7 +737,7 @@ export function releaseQueueEdit(manager: ProviderDeps["sessionManager"]): void 
   if (edit) manager.finishQueuedMessageEdit(edit.sessionId, edit.id);
 }
 
-export function postUndoState(manager: ProviderDeps["sessionManager"], postMessage: PostMessageFn): void {
+function readQueueState(manager: ProviderDeps["sessionManager"]) {
   const sessionId = manager.getActiveSessionId();
   const queued = sessionId ? manager.listQueuedMessages(sessionId) : [];
   const pausedReason = sessionId ? manager.getQueuePausedReason(sessionId) : undefined;
@@ -728,6 +751,11 @@ export function postUndoState(manager: ProviderDeps["sessionManager"], postMessa
   const preparing = !pausedReason
     ? queued.find((message) => message.id === (preparingId ?? directId) && message.id !== queueEdits.get(manager)?.id)
     : undefined;
+  return { sessionId, queued, preparing, pausedReason };
+}
+
+export function postUndoState(manager: ProviderDeps["sessionManager"], postMessage: PostMessageFn): void {
+  const { sessionId, queued, preparing, pausedReason } = readQueueState(manager);
   postMessage({
     type: "undoState",
     sessionId,
