@@ -16,17 +16,10 @@ MCP tools are named in Deep Code using the format `mcp__<service_name>__<tool_na
 
 ## Configuring MCP Servers
 
-Edit `~/.deepcode/settings.json` and add the `mcpServers` field:
+Add `mcpServers` to project settings (`.deepcode/settings.json`) or user settings (`~/.deepcode/settings.json`). If the field exists, merge the desired server into it and preserve other settings.
 
 ```json
 {
-  "env": {
-    "MODEL": "deepseek-v4-pro",
-    "BASE_URL": "https://api.deepseek.com",
-    "API_KEY": "sk-..."
-  },
-  "thinkingEnabled": true,
-  "reasoningEffort": "max",
   "mcpServers": {
     "<service_name>": {
       "command": "<executable>",

@@ -21,6 +21,8 @@ Plan Mode 把"想清楚"和"动手做"拆成两个阶段，先在规划阶段充
 | 快捷键 | 在输入框中按 `Shift+Tab`，可随时在 Plan Mode 和 Default Mode 之间切换 |
 | 斜杠命令 | 输入 `/plan`，或输入 `/` 打开命令菜单后选择 `/plan` |
 
+也可以直接输入 `/plan <任务>`，例如 `/plan 分析登录流程`，以规划模式提交这条请求。
+
 进入 Plan Mode 后，输入框右上角会显示黄色 `💡 Plan mode` 提示，表明当前处于规划模式。
 
 退出 Plan Mode 同样使用 `Shift+Tab` 切换，或在输出方案后选择 "switch to Default mode"。

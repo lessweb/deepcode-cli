@@ -20,6 +20,8 @@ Deep Code 使用 `settings.json` 设置文件进行持久化配置，支持两�
 | 用户设置文件 | `~/.deepcode/settings.json`         | 适用于当前用户的所有 Deep Code 会话。                      |
 | 项目设置文件 | `项目根目录/.deepcode/settings.json` | 仅在该特定项目中运行 Deep Code 时生效。项目设置会覆盖用户设置。 |
 
+使用 `deepcode -s ./custom.json`（`--settings`）启动时，Deep Code 会读取指定文件，跳过默认的项目设置文件。相对路径以项目根目录为准。用户设置和环境变量仍然生效。
+
 ### `settings.json` 中的可用设置
 
 以下是 `settings.json` 支持的全部顶层字段，以及 `env` 内部支持的子字段：
@@ -208,7 +210,7 @@ Deep Code 内置免费可用的 Web Search 工具。如果需要自定义搜索�
 
 Deep Code 支持最新的[DeepSeek官方网页搜索API](https://api-docs.deepseek.com/zh-cn/guides/search)。设置 `deepseekSearchApiEnabled: true`，且当前连接的 `BASE_URL` 为 `https://api.deepseek.com` 时启用。按照官方文档介绍（截止2026-10-30），网页搜索按请求次数计费，不按 token 或返回结果条数计费，网页搜索每 1,000 次成功请求	5元。
 
-`deepseekSearchApiEnabled` 默认值为 `false`。关闭开关或使用其他 API 地址时，保持原有搜索行为。
+`deepseekSearchApiEnabled` 默认值为 `false`。关闭开关或使用其他 API 地址时，优先使用已配置的 `webSearchTool`，否则使用默认搜索。
 
 #### `enabledSkills` — Skill 启用配置
 
@@ -224,7 +226,7 @@ Deep Code 支持最新的[DeepSeek官方网页搜索API](https://api-docs.deepse
 ```
 
 - 未配置的 skill 默认启用。
-- 将某个 skill 设置为 `false` 后，所有项目级和用户级目录中解析名称相同的 skill 都会被隐藏。
+- 将某个 skill 设置为 `false` 会隐藏所有同名的 skill，包括内置 skill。
 - 项目设置会按 skill 覆盖用户设置。如果项目设置没有配置某个 skill，则使用用户设置。
 
 #### `mcpServers` — MCP 服务器

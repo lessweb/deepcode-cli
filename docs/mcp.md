@@ -16,17 +16,10 @@ MCP 工具在 Deep Code 中的命名格式为 `mcp__<服务名>__<工具名>`，
 
 ## 配置 MCP 服务器
 
-编辑 `~/.deepcode/settings.json`，添加 `mcpServers` 字段：
+在项目设置 `.deepcode/settings.json` 或用户设置 `~/.deepcode/settings.json` 中添加 `mcpServers`。已有该字段时，只合并需要配置的服务，保留其他设置。
 
 ```json
 {
-  "env": {
-    "MODEL": "deepseek-v4-pro",
-    "BASE_URL": "https://api.deepseek.com",
-    "API_KEY": "sk-..."
-  },
-  "thinkingEnabled": true,
-  "reasoningEffort": "max",
   "mcpServers": {
     "<服务名称>": {
       "command": "<可执行文件>",

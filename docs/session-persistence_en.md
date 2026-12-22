@@ -116,15 +116,15 @@ These states are persisted in `sessions-index.json`, so they remain visible in t
 
 ## How `/undo` Uses Persistent Data
 
-`/undo` candidates come from visible, non-compacted user messages. Each candidate is checked for an associated `checkpointHash`, and Deep Code verifies whether the checkpoint can be restored.
+With `/undo`, you can select messages you sent, including messages from compacted history. You can restore code only if a checkpoint is available for the selected message.
 
 Depending on the selected mode, Deep Code can perform these operations:
 
 | Operation | Behavior |
 | --------- | -------- |
-| Restore conversation | Truncates message history before the selected user message and updates the latest assistant data in the index. |
-| Restore code | Reads the selected checkpoint from `file-history/.git` and restores tracked files. |
-| Restore both | Restores code first, then truncates the conversation history. |
+| Restore conversation | Keeps earlier messages and removes the selected message and everything after it. |
+| Restore code | Restores tracked files to their state when you sent the selected message and keeps the conversation intact. |
+| Restore both | Restores the code first, then the conversation. |
 
 Restoring conversation rewrites the session JSONL file. Restoring code modifies workspace files tracked by the selected checkpoint.
 

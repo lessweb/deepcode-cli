@@ -1,6 +1,6 @@
 # Session Persistence
 
-Deep Code stores per-project session history in the local user directory. This history powers `/resume`, `/continue`, and `/undo`, and it remains available after the current terminal process exits.
+Deep Code stores per-project session history in the local user directory. This history powers `/resume`, `/fork`, `/continue`, and `/undo`, and it remains available after the current terminal process exits.
 
 ## Storage Location
 
@@ -14,11 +14,11 @@ Each project has its own storage directory:
 
 The project storage directory contains these main files and directories:
 
-| Path                  | Description                                                                             |
-| --------------------- | --------------------------------------------------------------------------------------- |
+| Path | Description |
+| ---- | ----------- |
 | `sessions-index.json` | Session index for the current project, including the session list and summary metadata. |
-| `<session-id>.jsonl`  | Message log for one session. Each line is one JSON message.                             |
-| `file-history/.git`   | Internal Git repository used for code checkpoints restored by `/undo`.                  |
+| `<session-id>.jsonl` | Message log for one session. Each line is one JSON message. |
+| `file-history/.git` | Internal Git repository used for code checkpoints restored by `/undo`. |
 
 ## Persisted Data
 
@@ -31,6 +31,7 @@ The project storage directory contains these main files and directories:
 - Latest assistant reply, thinking content, refusal reason, and failure reason.
 - Latest tool-call data, token usage, and active token count.
 - Metadata for subprocesses still tracked by the session.
+- The direct source session ID and source head message ID for forked sessions.
 
 After the first message, Deep Code generates a session title in the background. While generation is pending or if it fails, the first 100 characters of the initial prompt remain as the title. A forked session receives a new title based on recent conversation after its first new message. You can also rename a session from the session list. The terminal tab displays the current session title.
 
@@ -38,18 +39,18 @@ After the first message, Deep Code generates a session title in the background. 
 
 Each session has a separate JSONL message file named `<session-id>.jsonl`. Messages are appended in order. Common fields include:
 
-| Field            | Description                                                                            |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| `id`             | Message ID.                                                                            |
-| `sessionId`      | Owning session ID.                                                                     |
-| `role`           | Message role: `system`, `user`, `assistant`, or `tool`.                                |
-| `content`        | Text content.                                                                          |
-| `contentParams`  | Structured content, such as image input.                                               |
-| `messageParams`  | Model message parameters, such as tool call IDs, tool calls, and reasoning content.    |
-| `visible`        | Whether the message is shown in the UI.                                                |
-| `compacted`      | Whether the message has been replaced by long-session compaction.                      |
-| `checkpointHash` | Code checkpoint hash associated with `/undo`.                                          |
-| `meta`           | Extra metadata for tool display, skills, permissions, summaries, and related features. |
+| Field | Description |
+| ----- | ----------- |
+| `id` | Message ID. |
+| `sessionId` | Owning session ID. |
+| `role` | Message role: `system`, `user`, `assistant`, or `tool`. |
+| `content` | Text content. |
+| `contentParams` | Structured content, such as image input. |
+| `messageParams` | Model message parameters, such as tool call IDs, tool calls, and reasoning content. |
+| `visible` | Whether the message is shown in the UI. |
+| `compacted` | Whether the message has been replaced by long-session compaction. |
+| `checkpointHash` | Code checkpoint hash associated with `/undo`. |
+| `meta` | Extra metadata for tool display, skills, permissions, summaries, and related features. |
 
 When loading a message file, Deep Code parses JSON one line at a time. Malformed lines are ignored so the remaining usable history can still be loaded.
 
@@ -86,6 +87,12 @@ The per-project session list keeps the 50 most recent entries. When the limit is
 
 When continuing a session, Deep Code reads the message file, filters compacted old messages, repairs incomplete tool-call context, and converts the usable history into model request messages.
 
+### Forking A Session
+
+`/fork` copies the active conversation and switches to the new session. On the command line, `--fork <session-id>` copies a specific session; bare `-f` or `--fork` copies the most recently updated session in the current project. `--fork` cannot be combined with `--resume` or `--last`.
+
+The new session keeps the message history, current context token count, and code-checkpoint starting point, while cumulative `usage` and per-model usage are reset. Subsequent messages, model usage, and checkpoints update only the forked session and leave the source session unchanged.
+
 ### Long-Session Compaction
 
 When the conversation context grows too large, Deep Code can compact earlier messages:
@@ -109,15 +116,15 @@ These states are persisted in `sessions-index.json`, so they remain visible in t
 
 ## How `/undo` Uses Persistent Data
 
-`/undo` candidates come from visible user messages whose original records are still stored. Each candidate is checked for an associated `checkpointHash`, and Deep Code verifies whether the checkpoint can be restored.
+With `/undo`, you can select messages you sent, including messages from compacted history. You can restore code only if a checkpoint is available for the selected message.
 
 Depending on the selected mode, Deep Code can perform these operations:
 
-| Operation            | Behavior                                                                                                       |
-| -------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Restore conversation | Truncates message history before the selected user message and updates the latest assistant data in the index. |
-| Restore code         | Reads the selected checkpoint from `file-history/.git` and restores tracked files.                             |
-| Restore both         | Restores code first, then truncates the conversation history.                                                  |
+| Operation | Behavior |
+| --------- | -------- |
+| Restore conversation | Keeps earlier messages and removes the selected message and everything after it. |
+| Restore code | Restores tracked files to their state when you sent the selected message and keeps the conversation intact. |
+| Restore both | Restores the code first, then the conversation. |
 
 Restoring conversation rewrites the session JSONL file. Restoring code modifies workspace files tracked by the selected checkpoint.
 

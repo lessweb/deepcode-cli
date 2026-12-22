@@ -22,6 +22,8 @@
     "format": "prettier --write \"packages/*/src/**/*.{ts,tsx}\" \"scripts/*.js\"",
     "format:check": "prettier --check \"packages/*/src/**/*.{ts,tsx}\" \"scripts/*.js\"",
     "check": "npm run typecheck && npm run lint && npm run format:check",
+    "sync:self-refer": "node scripts/sync-self-refer-docs.js",
+    "check:self-refer": "node scripts/sync-self-refer-docs.js --check",
     "clean": "node scripts/clean.js",
     "build": "node scripts/build.js",
     "build:vscode": "node scripts/build-vscode-companion.js",

@@ -11,7 +11,7 @@
 [![][npm-release-shield]][npm-release-link] [![][npm-downloads-shield]][npm-downloads-link] [![][github-contributors-shield]][github-contributors-link] [![][github-forks-shield]][github-forks-link] [![][github-stars-shield]][github-stars-link]
 [![][github-issues-shield]][github-issues-link] [![][github-issues-pr-shield]][github-issues-pr-link] [![][github-license-shield]][github-license-link]
 
-[English](README-en.md) · 中文
+[English](README_en.md) · 中文
 
 <br/>
 </div>
@@ -26,8 +26,6 @@ npm install -g @vegamo/deepcode-cli
 
 在任意项目目录下运行 `deepcode` 即可启动。
 
-![intro2](resources/intro3.png)
-
 ## 配置
 
 创建 `~/.deepcode/settings.json` 文件，内容如下：
@@ -35,7 +33,7 @@ npm install -g @vegamo/deepcode-cli
 ```json
 {
   "env": {
-    "MODEL": "deepseek-v4-pro",
+    "MODEL": "deepseek-flash",
     "BASE_URL": "https://api.deepseek.com",
     "API_KEY": "sk-..."
   },
@@ -46,65 +44,76 @@ npm install -g @vegamo/deepcode-cli
 
 配置文件与 [Deep Code VSCode 插件](https://github.com/lessweb/deepcode-cli) 共享，无需重复配置。
 
-完整配置说明（多层级优先级、环境变量等）请参阅 [docs/configuration.md](docs/configuration.md)。
+完整配置说明（多层级优先级、环境变量等）请参阅 [docs/configuration.md](configuration.md)。
 
 ## 主要功能
 
 ### **Skills**
-
 Deep Code CLI 支持 agent skills，允许您扩展助手的能力：
 
 Skills 会按以下优先级扫描：
 
-| Scope   | Path                       | Purpose                           |
-| :------ | :------------------------- | :-------------------------------- |
-| Project | `./.deepcode/skills/`      | Deep Code 原生位置，最高优先级    |
-| Project | `./.agents/skills/`        | 跨客户端互操作                    |
-| User    | `~/.deepcode/skills/`      | Deep Code 原生位置                |
-| User    | `~/.agents/skills/`        | 跨客户端互操作                    |
-| Bundled | `bundled:<skill>/SKILL.md` | Deep Code 内置 skills，最低优先级 |
+| Scope   | Path                  | Purpose                       |
+| :------ | :-------------------- | :---------------------------- |
+| Project | `./.deepcode/skills/` | Deep Code 原生位置            |
+| Project | `./.agents/skills/`   | 跨客户端互操作                |
+| User    | `~/.deepcode/skills/` | Deep Code 原生位置            |
+| User    | `~/.agents/skills/`   | 跨客户端互操作                |
+| Global  | `built-in`            | Deep Code 内置 skills         |
 
 ### **为 DeepSeek 优化**
-
 - 专门为 DeepSeek 模型性能调优。
 - 通过使用[上下文缓存](https://api-docs.deepseek.com/guides/kv_cache)来降低成本。
 - 原生支持[思考模式](https://api-docs.deepseek.com/guides/thinking_mode)和思考强度控制。
 
 ## 斜杠命令与按键功能
 
-| 斜杠命令        | 操作                                         |
-| --------------- | -------------------------------------------- |
-| `/`             | 打开 skills / 命令菜单                       |
-| `/new`          | 开始新对话                                   |
-| `/resume`       | 选择历史对话继续                             |
-| `/continue`     | 继续当前对话，或选择历史对话恢复             |
-| `/compact`      | 手动压缩当前对话上下文                       |
-| `/copy`         | 将最近一条助手回复的文本复制到剪贴板         |
-| `/model`        | 切换模型、思考模式和推理强度                 |
-| `/experimental` | 配置实验功能，如思维链摘要                   |
-| `/raw`          | 切换显示模式（Normal / Lite / Raw 滚动回溯） |
-| `/init`         | 初始化 AGENTS.md 文件                        |
-| `/skills`       | 列出可用 skills                              |
-| `/mcp`          | 查看 MCP 服务器状态和可用工具                |
-| `/undo`         | 将代码和/或对话恢复到之前的状态              |
-| `/exit`         | 退出（也可用连续 `Ctrl+D`）                  |
+| 斜杠命令        | 操作                               |
+|-------------|----------------------------------|
+| `/`         | 打开 skills / 命令菜单                 |
+| `/plan`     | 进入规划模式，或用 `/plan <任务>` 直接提交规划请求 |
+| `/new`      | 开始新对话                            |
+| `/resume`   | 选择历史对话继续                         |
+| `/fork`     | 从当前对话创建独立的新会话                    |
+| `/continue` | 继续当前对话，或选择历史对话恢复                 |
+| `/compact`  | 手动压缩当前对话上下文                       |
+| `/copy`     | 将最近一条助手回复的文本复制到剪贴板               |
+| `/model`    | 切换模型、思考模式和推理强度                   |
+| `/experimental` | 配置实验功能，如思维链摘要                  |
+| `/permissions` | 配置工具权限                          |
+| `/raw`      | 选择显示模式（Normal / Lite / Raw 滚动回溯） |
+| `/init`     | 初始化 AGENTS.md 文件                 |
+| `/skills`   | 列出可用 skills                      |
+| `/mcp`      | 查看 MCP 服务器状态和可用工具                |
+| `/undo`     | 将代码和/或对话恢复到之前的状态                 |
+| `/exit`     | 退出（也可用连续 `Ctrl+D`）               |
 
-| 按键          | 操作                                     |
-| ------------- | ---------------------------------------- |
-| `Enter`       | 发送消息                                 |
-| `Shift+Enter` | 插入换行（也可用 `Ctrl+J`）              |
-| `Ctrl+V`      | 从剪贴板粘贴图片（Windows系统是`Alt+V`） |
-| `Ctrl+Y`      | 将输入框中的文本复制到剪贴板             |
-| `Esc`         | 中断当前模型回复                         |
-| 连续 `Ctrl+D` | 退出                                     |
+| 按键            | 操作                 |
+|---------------|--------------------|
+| `Enter`       | 发送消息               |
+| `Shift+Tab`   | 切换规划模式和默认模式 |
+| `Shift+Enter` | 插入换行（也可用 `Ctrl+J`） |
+| `Ctrl+V`      | 从剪贴板粘贴图片（Windows系统是`Alt+V`）           |
+| `Ctrl+Y`      | 将输入框中的文本复制到剪贴板 |
+| `Ctrl+R`      | 搜索当前及历史会话中的用户输入    |
+| `Esc`         | 中断当前模型回复           |
+| 连续 `Ctrl+D`   | 退出                 |
 
 ## 支持的模型
 
+- `deepseek-flash`（即 V4.1 Flash，推荐使用）
 - `deepseek-v4-pro`
-- `deepseek-v4-flash`（推荐使用）
+- `deepseek-v4-flash`
 - `deepseek-v4-flash-vision-exp`
-- `deepseek-flash`（DeepSeek-V4.1-Flash，支持原生图片输入、思考模式和 1M 上下文）
 - 任何其他 OpenAI 兼容模型
+
+## 架构和基准测试
+
+Armin Ronacher 在[《Better Models: Worse Tools》](https://lucumr.pocoo.org/2026/7/4/better-models-worse-tools/)中指出，工具 schema 不是「中立的」：模型（LLM）会继承训练和强化学习中形成的工具使用习惯，因此可能在某个主流 harness 中表现很好，却在另一套工具形态下变得不稳定。这正是 Deep Code 的架构出发点：只为 DeepSeek 量身调优，从而让 harness 本身持续贴合 DeepSeek 的行为特点。
+
+Deep Code 的收益来自于工具约束、上下文管理、Agent Skills 和权限策略等多项设计叠加后的结果。[deepcode-qrcode-benchmark](https://github.com/qorzj/deepcode-qrcode-benchmark) 项目展示了在一个真实且有难度的 Python 需求上，Deep Code + DeepSeek + `/plan` 模式相较 Claude Code + DeepSeek 的组合具有效果优势。
+
+> 详见：[Deep Code 架构](architecture.md)
 
 ## 常见问题
 
@@ -114,11 +123,11 @@ Skills 会按以下优先级扫描：
 
 ### Deep Code 是否支持理解图片？
 
-支持。`deepseek-flash` 和 `deepseek-v4-flash-vision-exp` 模型支持直接读取本地图片或使用`ctrl+v`（Windows系统是`alt+v`）从剪贴板粘贴图片，让模型直接看到图片内容。
+支持。`deepseek-flash` 模型支持直接读取本地图片或使用`ctrl+v`（Windows系统是`alt+v`）从剪贴板粘贴图片，让模型直接看到图片内容。
 
 `deepseek-v4-pro`、`deepseek-v4-flash` 等非多模态模型仍会使用 `UnderstandImage` 识图工具。Deep Code 会自动判断模型能力，也可通过 `multimodal` 配置项手动覆盖。
 
-默认情况下，图片会以 base64 内联发送给模型。启用 `filesApiEnabled` 后，Deep Code 会使用 DeepSeek Files API 上传图片并在请求中复用 `file_id`。
+默认情况下，图片会以 base64 内联发送给模型。启用 `filesApiEnabled` 后，Deep Code 会使用 DeepSeek Files API 上传图片并在请求中复用 `file_id`。详见 [docs/configuration.md](configuration.md#deepseek-files-api)。
 
 ### 怎样启用联网搜索功能？
 
@@ -128,17 +137,17 @@ Deep Code 已支持 [DeepSeek 官方网页搜索](https://api-docs.deepseek.com/
 
 Deep Code 支持 MCP（Model Context Protocol），可以连接 GitHub、浏览器、数据库等外部服务。在 `settings.json` 中配置 `mcpServers` 字段即可启用，启动后使用 `/mcp` 命令查看已配置的 MCP 服务器状态和可用工具。
 
-详细配置指南：[docs/mcp.md](docs/mcp.md)
+详细配置指南：[docs/mcp.md](mcp.md)
 
 ### 如何配置 Deep Code 任务完成后发送通知？
 
 在 `~/.deepcode/settings.json` 中，将 `notify` 字段设为可执行通知脚本的完整路径。AI 助手完成一轮任务后，Deep Code 会自动执行该脚本，向 Slack 等渠道发送消息或弹出系统通知。
 
-详细配置指南：[docs/notify.md](docs/notify.md)
+详细配置指南：[docs/notify.md](notify.md)
 
 ### Deep Code 只支持 YOLO 模式吗？
 
-不是。Deep Code 内置了细粒度的权限控制机制，支持在 AI 助手执行 Shell 命令、读写文件、访问网络等操作前进行确认。你可以通过 `settings.json` 中的 `permissions` 字段按需配置每种权限范围的策略：始终允许、始终询问、或直接拒绝。详见 [docs/permission.md](docs/permission.md)。
+不是。Deep Code 内置了细粒度的权限控制机制，支持在 AI 助手执行 Shell 命令、读写文件、访问网络等操作前进行确认。你可以通过 `settings.json` 中的 `permissions` 字段按需配置每种权限范围的策略：始终允许、始终询问、或直接拒绝。详见 [docs/permission.md](permission.md)。
 
 ### 是否支持 Coding Plan？
 
@@ -150,6 +159,13 @@ Deep Code 支持 MCP（Model Context Protocol），可以连接 GitHub、浏览�
 $ deepcode --plus
 DeepCode Plus API Key: sk-···（粘贴后回车）
 ```
+
+## DeepCode Plus
+
+DeepCode Plus 旨在提供一站式的 AI 编程与创作体验。它提供 DeepSeek 模型订阅套餐，并支持图片理解、联网搜索、图片生成和视频生成等增强功能。它完全可选，使用 Deep Code 并不需要订阅 Plus。
+
+ - 中文版: https://deepcode.vegamo.cn
+ - 国际版: https://www.deepcodeplus.com
 
 ## 贡献
 
@@ -163,14 +179,18 @@ cd deepcode-cli
 # 安装依赖
 npm install
 
-# 本地开发（类型检查 + lint + 格式检查 + 构建）
-npm run build
-
 # 运行测试
 npm test
 
-# 链接到全局（即本地全局安装）
+# CLI本地开发（类型检查 + lint + 格式检查 + 构建）
+npm run build
+
+# CLI链接到全局（即本地全局安装）
 npm link
+
+# VSCode插件本地开发
+npm run build:vscode
+
 ```
 
 - 提交 PR 前请确保 `npm run check` 通过（类型检查 + lint + 格式检查）

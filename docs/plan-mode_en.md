@@ -21,6 +21,8 @@ You can enter Plan Mode in two ways:
 | Keyboard shortcut | Press `Shift+Tab` in the input box to toggle between Plan Mode and Default Mode |
 | Slash command | Type `/plan`, or type `/` to open the command menu and select `/plan` |
 
+You can also submit a planning request directly with `/plan <task>`, for example `/plan Analyze the login flow`.
+
 Once active, a yellow `💡 Plan mode` indicator appears in the top-right corner of the input area.
 
 To leave Plan Mode, toggle again with `Shift+Tab`, or select "switch to Default mode" after reviewing a proposed plan.

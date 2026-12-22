@@ -52,6 +52,8 @@ touch .deepcode/AGENTS.md
 | `.deepcode/AGENTS.md` | 希望规则只面向 Deep Code |
 | `~/.deepcode/AGENTS.md` | 个人默认偏好，适用于没有项目说明的仓库 |
 
+Deep Code 按顺序查找 `./.deepcode/AGENTS.md`、`./AGENTS.md`、`~/.deepcode/AGENTS.md`，只加载第一份可读且非空的文件。
+
 ## 推荐结构
 
 保持简短、清晰、可执行。推荐从下面这些章节开始：

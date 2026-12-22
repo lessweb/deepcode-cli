@@ -4,67 +4,72 @@
 
 Configuration is applied in the following priority order (lower-numbered sources are overridden by higher-numbered ones):
 
-| Layer | Configuration Source  | Description                               |
-| ----- | --------------------- | ----------------------------------------- |
-| 1     | Defaults              | Hardcoded defaults within the application |
-| 2     | User settings file    | Global settings for the current user      |
-| 3     | Project settings file | Project-specific settings                 |
-| 4     | Environment variables | System-wide or session-specific variables |
+| Layer | Configuration Source | Description                                    |
+| ----- | -------------------- | ---------------------------------------------- |
+| 1     | Defaults             | Hardcoded defaults within the application      |
+| 2     | User settings file   | Global settings for the current user           |
+| 3     | Project settings file| Project-specific settings                      |
+| 4     | Environment variables| System-wide or session-specific variables      |
 
 ## Settings File
 
 Deep Code uses the `settings.json` file for persistent configuration, supporting two storage locations:
 
-| File Type             | Location                                 | Scope                                                                                                       |
-| --------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| User settings file    | `~/.deepcode/settings.json`              | Applies to all Deep Code sessions for the current user.                                                     |
+| File Type           | Location                                  | Scope                                                                 |
+| ------------------- | ----------------------------------------- | --------------------------------------------------------------------- |
+| User settings file  | `~/.deepcode/settings.json`               | Applies to all Deep Code sessions for the current user.               |
 | Project settings file | `<project root>/.deepcode/settings.json` | Takes effect only when running Deep Code in that specific project. Project settings override user settings. |
+
+With `deepcode -s ./custom.json` (`--settings`), Deep Code reads the specified file and skips the default project settings file. Relative paths resolve from the project root. User settings and environment overrides still apply.
 
 ### Available Settings in `settings.json`
 
 The following are all the top-level fields supported in `settings.json`, along with the sub-fields inside `env`:
 
-| Field                      | Type          | Description                                                                                                          |
-| -------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `env`                      | object        | Group of environment variables (see sub-field table below)                                                           |
-| `contextWindow`            | number/string | Context-window limit as an exact token count or `128K`/`1M` value                                                    |
-| `autoCompactWindow`        | number/string | Auto-compaction threshold; defaults to 80% of the context window and may trigger earlier to reserve room for replies |
-| `retainRatio`              | number        | Recent conversation retained as a fraction of the context window minus the output reserve; defaults to `0.16`        |
-| `retainTokens`             | number        | Absolute token budget for recent conversation; mutually exclusive with `retainRatio`                                 |
-| `model`                    | string        | Model name. Defaults to `deepseek-v4-flash` and takes precedence over `env.MODEL`                                    |
-| `thinkingEnabled`          | boolean       | Whether to enable thinking mode (enabled by default for DeepSeek V4 series)                                          |
-| `reasoningEffort`          | string        | Reasoning intensity: `"low"`, `"high"`, or `"max"` (default `"max"`)                                                 |
-| `experimental`             | object        | Experimental features, such as reasoning summaries (see below)                                                       |
-| `filesApiEnabled`          | boolean       | Send images through the DeepSeek Files API (default `false`)                                                         |
-| `filesApiTimeoutMs`        | number        | Per-image Files API timeout; defaults to `60000`, maximum `600000` ms                                                |
-| `fileExpiresAfterSeconds`  | number        | Remote file lifetime, default `604800` seconds                                                                       |
-| `fileRefreshMarginSeconds` | number        | Refresh cached IDs below this remaining lifetime, default `3600` seconds                                             |
-| `fileQuotaCleanupBatch`    | number        | Oldest Deep Code files removed during quota recovery, default `100`                                                  |
-| `maxRequestFilesBytes`     | number        | Raw image byte limit per request, default `134217728` (128 MiB)                                                      |
-| `debugLogEnabled`          | boolean       | Enable debug log output (default `false`)                                                                            |
-| `telemetryEnabled`         | boolean       | Enable anonymous usage reporting (default `true`)                                                                    |
-| `notify`                   | string        | Full path to a task-status notification script (e.g., Slack notification script)                                     |
-| `webSearchTool`            | string        | Full path to a custom web search script                                                                              |
-| `deepseekSearchApiEnabled` | boolean       | Use DeepSeek official web search (default `false`)                                                                   |
-| `mcpServers`               | object        | MCP server configurations (keys are service names, values are McpServerConfig objects)                               |
-| `temperature`              | number        | Sampling temperature for LLM, from `0` to `2`                                                                        |
-| `permissions`              | object        | Permission policy and additional `addWorkingDirs` workspace roots (see [permission_en.md](./permission_en.md))       |
-| `enabledSkills`            | object        | Per-skill enable/disable map, keyed by skill name                                                                    |
-| `history`                  | object        | Persistence and size limit for user input history                                                                    |
+| Field              | Type    | Description                                                                 |
+| ------------------ | ------- | --------------------------------------------------------------------------- |
+| `env`              | object  | Group of environment variables (see sub-field table below)                 |
+| `contextWindow`   | number/string | Context-window limit as an exact token count or `128K`/`1M` value   |
+| `autoCompactWindow` | number/string | Auto-compaction threshold; defaults to 80% of the context window |
+| `retainRatio` | number | Budget for retaining recent conversation history after compaction, expressed as a fraction of the model's context window (default `0.16`, or 16%) |
+| `retainTokens` | number | Budget for retaining recent conversation history after compaction, expressed as an absolute token count; mutually exclusive with `retainRatio` |
+| `model`            | string  | Model name. Takes precedence over `env.MODEL`                              |
+| `thinkingEnabled`  | boolean | Whether to enable thinking mode (enabled by default for DeepSeek V4 series)|
+| `reasoningEffort`  | string  | Reasoning intensity: `"low"`, `"high"`, or `"max"` (default `"max"`)    |
+| `experimental` | object | Experimental features, such as reasoning summaries (see below) |
+| `multimodal`       | string  | Multimodal (image) capability override: `"default"`, `"on"`, or `"off"` (default `"default"`) |
+| `filesApiEnabled`  | boolean | Send images through the DeepSeek Files API (default `false`)               |
+| `filesApiTimeoutMs` | number | Per-image Files API timeout; defaults to `60000`, maximum `600000` ms       |
+| `fileExpiresAfterSeconds` | number | Remote file lifetime, default `604800` seconds                       |
+| `fileRefreshMarginSeconds` | number | Refresh cached IDs below this remaining lifetime, default `3600` seconds |
+| `fileQuotaCleanupBatch` | number | Oldest Deep Code files removed during quota recovery, default `100`    |
+| `maxRequestFilesBytes` | number | Raw image byte limit per request, default `134217728` (128 MiB)          |
+| `debugLogEnabled`  | boolean | Enable debug log output (default `false`)                                   |
+| `telemetryEnabled` | boolean | Enable anonymous usage reporting (default `true`)                           |
+| `notify`           | string  | Full path to a task-status notification script (e.g., Slack notification script) |
+| `webSearchTool`    | string  | Full path to a custom web search script                                     |
+| `deepseekSearchApiEnabled` | boolean | Use DeepSeek official web search (default `false`) |
+| `mcpServers`       | object  | MCP server configurations (keys are service names, values are McpServerConfig objects) |
+| `temperature`      | number  | Sampling temperature for LLM, from `0` to `2`                 |
+| `permissions`      | object  | Permission policy and additional `addWorkingDirs` workspace roots (see [permission_en.md](./permission_en.md)) |
+| `enabledSkills`    | object  | Per-skill enable/disable map, keyed by skill name                           |
+| `statusline`       | object  | Status line plugins (see [statusline_en.md](./statusline_en.md))            |
+| `history` | object | Persistence and size limit for user input history |
 
 #### `env` Sub-fields
 
-| Field               | Type   | Description                                                    |
-| ------------------- | ------ | -------------------------------------------------------------- |
-| `MODEL`             | string | Model name, e.g. `"deepseek-v4-pro"`, `"deepseek-v4-flash"`    |
-| `BASE_URL`          | string | Base URL for API requests, e.g. `"https://api.deepseek.com"`   |
-| `API_KEY`           | string | API key                                                        |
-| `TEMPERATURE`       | string | Sampling temperature for chat completions, from `"0"` to `"2"` |
-| `THINKING_ENABLED`  | string | Enable thinking mode                                           |
-| `REASONING_EFFORT`  | string | Reasoning intensity                                            |
-| `DEBUG_LOG_ENABLED` | string | Enable debug log output                                        |
-| `TELEMETRY_ENABLED` | string | Enable anonymous usage reporting                               |
-| `<any other KEY>`   | string | Custom environment variable                                    |
+| Field             | Type   | Description                                                      |
+| ----------------- | ------ | ---------------------------------------------------------------- |
+| `MODEL`           | string | Model name, e.g. `"deepseek-v4-pro"`, `"deepseek-v4-flash"`     |
+| `BASE_URL`        | string | Base URL for API requests, e.g. `"https://api.deepseek.com"`    |
+| `API_KEY`         | string | API key                                                         |
+| `TEMPERATURE`     | string | Sampling temperature for chat completions, from `"0"` to `"2"`  |
+| `THINKING_ENABLED`| string | Enable thinking mode                                            |
+| `REASONING_EFFORT`| string | Reasoning intensity                                             |
+| `MULTIMODAL`      | string | Multimodal (image) capability override: `"default"`, `"on"`, or `"off"` |
+| `DEBUG_LOG_ENABLED`| string| Enable debug log output                                         |
+| `TELEMETRY_ENABLED`| string| Enable anonymous usage reporting                                |
+| `<any other KEY>` | string | Custom environment variable                                     |
 
 #### Context Windows
 
@@ -100,18 +105,18 @@ These settings apply to automatic compaction. Tool calls and their results stay 
 
 Whether to enable DeepSeek thinking mode. Set to `true` to enable, `false` to disable.
 
-- For `deepseek-v4-pro` and `deepseek-v4-flash`, thinking mode is **enabled by default**.
+- For `deepseek-flash`, `deepseek-v4-pro`, `deepseek-v4-flash`, and `deepseek-v4-flash-vision-exp`, thinking mode is **enabled by default**.
 - For other models, thinking mode is **disabled by default**.
 
 #### `reasoningEffort` — Reasoning Intensity
 
 When thinking mode is enabled, controls the depth of the model’s reasoning:
 
-| Value  | Description                                              |
-| ------ | -------------------------------------------------------- |
-| `max`  | Maximum reasoning depth (default)                        |
-| `high` | Higher reasoning depth with relatively lower token usage |
-| `low`  | Lower reasoning depth with lower token usage             |
+| Value  | Description                                               |
+| ------ | --------------------------------------------------------- |
+| `max`  | Maximum reasoning depth (default)                         |
+| `high` | Higher reasoning depth with relatively lower token usage  |
+| `low`  | Lower reasoning depth with lower token usage              |
 
 #### `experimental` — Experimental Features
 
@@ -128,14 +133,26 @@ You can also edit `settings.json` directly. This example enables reasoning summa
 }
 ```
 
-| Sub-field               | Type   | Default            | Description                                                       |
-| ----------------------- | ------ | ------------------ | ----------------------------------------------------------------- |
-| `reasoningSummary`      | string | `"off"`            | Enable or disable reasoning summaries with `"on"` or `"off"`      |
+| Sub-field | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| `reasoningSummary` | string | `"off"` | Enable or disable reasoning summaries with `"on"` or `"off"` |
 | `reasoningSummaryModel` | string | `"deepseek-flash"` | Model used to generate summaries; configured in the settings file |
 
 When enabled, if the model returns at least 400 characters of reasoning with no response body and the current session title is non-empty, an additional model request condenses the reasoning into one or two sentences. When displaying thinking messages, the CLI prefers the summary if the response body is empty. Summaries are only used for display and are not sent back to the model as assistant response text.
 
 Summary requests always disable thinking mode, regardless of the main conversation's thinking settings. If summary generation fails, times out, or returns empty text, the conversation continues as usual.
+
+#### `multimodal` — Multimodal (Image) Capability
+
+Controls whether the current model is treated as a multimodal model that accepts image input:
+
+| Value     | Description                                                                 |
+| --------- | --------------------------------------------------------------------------- |
+| `default` | Inferred from the built-in known-model list (default)                       |
+| `on`      | Always treat the model as multimodal, images are sent inline as `image_url` |
+| `off`     | Always treat the model as non-multimodal, images are read on demand via UnderstandImage tool |
+
+Use this to override the default detection when your model is not in the known-model list, or when its actual capability differs from the default.
 
 #### DeepSeek Files API
 
@@ -152,7 +169,7 @@ When `BASE_URL` is `https://api.deepseek.com`, enabling `filesApiEnabled` upload
 }
 ```
 
-Each file is limited to 64 MiB, and the upload timeout cannot exceed 10 minutes. Remote IDs are cached in `~/.deepcode/files-api-cache.json` without storing the plaintext API key. During quota recovery, only the oldest files whose names start with `deepcode-` are removed before one retry.
+Each file is limited to 64 MiB, and the upload timeout cannot exceed DeepSeek's 10-minute limit. Remote IDs are cached in `~/.deepcode/files-api-cache.json` without storing the plaintext API key. On a remote storage-quota error, only the oldest files whose names start with `deepcode-` are removed before one retry.
 
 #### `notify` — Task Status Notifications
 
@@ -160,14 +177,14 @@ Set a full path to a shell script. When a session completes, fails, waits for us
 
 The following context is injected as environment variables when the notify script runs:
 
-| Variable      | Description                                                                                                                                      |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DURATION`    | Elapsed time from the start of the current execution until it pauses or ends, in whole seconds; resets when execution resumes                    |
-| `STATUS`      | Actual session status: `completed`, `failed`, `waiting_for_user` (waiting for user input), or `ask_permission` (waiting for permission approval) |
-| `FAIL_REASON` | Failure reason (only set on failure)                                                                                                             |
-| `BODY`        | The text content of the last AI assistant reply                                                                                                  |
-| `TITLE`       | Session title (matches the resume list title)                                                                                                    |
-| `SESSION_ID`  | ID of the session that triggered the notification                                                                                                |
+| Variable | Description |
+|----------|-------------|
+| `DURATION` | Elapsed time from the start of the current execution until it pauses or ends, in whole seconds; resets when execution resumes |
+| `STATUS` | Actual session status: `completed`, `failed`, `waiting_for_user` (waiting for user input), or `ask_permission` (waiting for permission approval) |
+| `FAIL_REASON` | Failure reason (only set on failure) |
+| `BODY` | The text content of the last AI assistant reply |
+| `TITLE` | Session title (matches the resume list title) |
+| `SESSION_ID` | ID of the session that triggered the notification |
 
 ```json
 {
@@ -176,12 +193,6 @@ The following context is injected as environment variables when the notify scrip
 ```
 
 > For detailed configuration examples (Slack, Feishu, terminal notifications, system notifications, etc.), see [notify_en.md](notify_en.md).
-
-#### `deepseekSearchApiEnabled` — DeepSeek Web Search
-
-Set `deepseekSearchApiEnabled: true` to use [DeepSeek official web search](https://api-docs.deepseek.com/guides/search) when the active connection's `BASE_URL` is exactly `https://api.deepseek.com`. It uses the connection's API key and takes priority over `webSearchTool`. Queries are sent directly without translation and must not exceed 128 Unicode characters. Failed searches return an error without falling back to another search service.
-
-The default is `false`. When disabled or using another API address, the existing search behavior applies.
 
 #### `webSearchTool` — Custom Web Search
 
@@ -194,6 +205,12 @@ Deep Code has a built-in, free-to-use Web Search tool. If you need custom search
 ```
 
 The script receives a search query as an argument and outputs results in JSON format for the AI.
+
+#### `deepseekSearchApiEnabled` — Enable the DeepSeek Web Search API
+
+Deep Code supports the latest [DeepSeek official web search API](https://api-docs.deepseek.com/guides/search). Set `deepseekSearchApiEnabled: true` to enable it when the `BASE_URL` is `https://api.deepseek.com`. According to the official documentation as of October 30, 2026, web search is billed per request, rather than by tokens or the number of results returned, at $0.75 per 1,000 successful requests.
+
+`deepseekSearchApiEnabled` defaults to `false`. If this option is off or you use a different API address, Deep Code uses your `webSearchTool` script if configured. Otherwise, it uses the default search.
 
 #### `enabledSkills` — Skill Enablement
 
@@ -209,7 +226,7 @@ Controls whether skills are included during skill scanning. Keys are resolved sk
 ```
 
 - Missing entries are enabled by default.
-- Setting a skill to `false` hides every skill with that resolved `name`, across project and user skill roots.
+- Setting a skill to `false` hides all skills with that name, including bundled skills.
 - Project settings override user settings per skill. If the project setting omits a skill, the user setting is used.
 
 #### `mcpServers` — MCP Servers
@@ -230,15 +247,15 @@ Configuration for MCP (Model Context Protocol) servers. The value is a key-value
 }
 ```
 
-| McpServerConfig field | Type     | Required | Description                                               |
-| --------------------- | -------- | -------- | --------------------------------------------------------- |
-| `command`             | string   | Yes      | Executable path or command (e.g. `npx`, `node`, `python`) |
-| `args`                | string[] | No       | List of arguments passed to the command                   |
-| `env`                 | object   | No       | Environment variables passed to the MCP server process    |
+| McpServerConfig field | Type     | Required | Description                                                              |
+| --------------------- | -------- | -------- | ------------------------------------------------------------------------ |
+| `command`             | string   | Yes      | Executable path or command (e.g. `npx`, `node`, `python`)                |
+| `args`                | string[] | No       | List of arguments passed to the command                                  |
+| `env`                 | object   | No       | Environment variables passed to the MCP server process                   |
 
 > When `command` is `npx`, Deep Code automatically prepends `-y` to the arguments.
 
-For detailed MCP usage instructions, refer to [mcp.md](mcp.md).
+For detailed MCP usage instructions, refer to [mcp_en.md](mcp_en.md).
 
 #### `debugLogEnabled` — Debug Log
 
@@ -263,7 +280,6 @@ Environment variables are a common way to configure applications, especially for
 Environment variable priority follows the logic of “the more specific and localized the configuration, the higher the priority”, and the override rule of “env files protect existing environment by default, system variables override env files”. (The `env` object in settings.json can be thought of as a type of env file.)
 
 Priority levels (from lowest to highest):
-
 1. `env` defined at the top level of `settings.json` – this is a general configuration for the entire tool and all its subprocesses (global variables). Can be overridden by outer environment variables, but the environment variable KEY has the `DEEPCODE_` prefix removed.
 2. `env` defined inside `mcpServers` in `settings.json` – this is the most specific configuration for a particular MCP service (local variables). Can be overridden by outer environment variables, but the KEY has the `MCP_` prefix removed.
 3. Shell/system environment variables – operating system level.
@@ -331,10 +347,6 @@ History contains submitted user text only, excluding generated summaries, tool-i
 
 ## DeepCode PLUS subscription and LLM routing
 
-Run `deepcode --plus` and enter your DeepCode Plus API Key. After successful verification, the command saves the key to `~/.deepcode-plus/settings.json` and exits, preserving the existing `subscriptionPlan` and other settings. Invalid, unavailable, or unverifiable keys are not saved. This command requires an interactive terminal and cannot be combined with prompt or session options.
-
-You can also set `env.PLUS_API_KEY` in user or project `settings.json`. Core features select the key in this order: `DEEPCODE_PLUS_API_KEY` environment variable → project settings → user settings → the separate Plus settings file. The first three sources also select the `default` subscription policy, overriding `subscriptionPlan` in the separate file. An invalid key from the highest-priority source causes an error instead of falling back. Bundled image and video generation scripts still read only the separate Plus settings file.
-
 Configure PLUS separately in `~/.deepcode-plus/settings.json`:
 
 ```json
@@ -344,14 +356,18 @@ Configure PLUS separately in `~/.deepcode-plus/settings.json`:
 }
 ```
 
-PLUS API domains are selected from `env.PLUS_API_KEY` after trimming surrounding whitespace. With `sk-` followed by 24 characters, all services use `https://deepcode.vegamo.cn`. With 26 characters, LLM requests under `/plugin/openai/**` (including `/models` subscription probes and connection warmup) use `https://chat.deepcodeplus.com`; all other services use `https://www.deepcodeplus.com`, including web search, image understanding, image/video generation, telemetry, and cost estimates. Without a key, anonymous plugin requests retain the legacy host. No additional suffix character restriction applies. An explicitly configured invalid value (including an empty string or non-string) produces an error even when `subscriptionPlan=off`. In the URLs below, `{llmHost}` refers to the selected LLM domain.
-
 `subscriptionPlan` accepts `default`, `on`, or `off`; missing or invalid values use `default`. The regular connection retains the user/project/environment precedence described above.
 
-- `default`: Without a PLUS key, use the regular connection. Otherwise, before each session creation or reply, request `GET {llmHost}/plugin/openai/models` with the PLUS key. HTTP 200 means `full ability` and selects PLUS. HTTP 401/403 means `api only` and selects the regular connection, even if its key is missing. Other HTTP statuses, network errors, and a 3-second timeout mean `unknown`: prefer the regular key if configured, otherwise use PLUS.
-- `on`: Use the PLUS key with `{llmHost}/plugin/openai` directly, without a subscription check. A missing PLUS key produces an explicit error without falling back.
+- `default`: If you have a DeepCode Plus subscription, it's considered `on`; otherwise, it's considered `off`.
+- `on`: Use the PLUS key, without a subscription check. A missing PLUS key produces an explicit error without falling back.
 - `off`: Always use the regular connection without checking the subscription.
 
-All LLM calls within a turn share the selected connection. The next turn reloads configuration and checks again. Cancelling the check stops the turn. Existing `/models` connection warmup remains independent of subscription checks and can also run in `on` mode; its result does not change routing.
+You can also set `env.PLUS_API_KEY` in user-level or project-level `settings.json`. The built-in image and video generation skills still read only the separate Plus settings file. The CLI also supports `deepcode --plus`, which prompts you to enter your DeepCode Plus API Key. After successful verification, the key is saved to `~/.deepcode-plus/settings.json`.
 
-When the selected connection uses PLUS, the CLI appends `plus` after the model and reasoning effort, for example `deepseek-flash max plus`. These settings control LLM routing and do not change credentials used by PLUS plugin tools.
+## Configuration diagnostics
+
+Run `deepcode --doctor` to check configuration, API access, and the installation environment. Use `deepcode --doctor -s ./settings.json` to diagnose a specific settings file.
+
+The report lists configuration paths, load status, effective values, and their sources, including DeepCode Plus settings. Keys and custom environment values are hidden. Diagnostics do not change settings or install updates.
+
+Results use `PASS`, `WARN`, `FAIL`, and `SKIP`. The exit code is 1 if any check fails, otherwise 0; warnings can still mean a check could not be completed. The command works without a TTY and cannot be combined with `--json` or conversation options.

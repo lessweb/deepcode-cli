@@ -25,12 +25,12 @@ deepcode --version
 
 ## 配置 DeepSeek-V4
 
-Deep Code 推荐使用 `deepseek-v4-pro`，也支持 `deepseek-v4-flash`。创建 `~/.deepcode/settings.json`，写入你的 DeepSeek 模型配置：
+Deep Code 默认使用 `deepseek-flash`，也支持 `deepseek-v4-pro` 和 `deepseek-v4-flash`。创建 `~/.deepcode/settings.json`，写入你的 DeepSeek 模型配置：
 
 ```json
 {
   "env": {
-    "MODEL": "deepseek-v4-pro",
+    "MODEL": "deepseek-flash",
     "BASE_URL": "https://api.deepseek.com",
     "API_KEY": "sk-..."
   },
@@ -45,7 +45,7 @@ Deep Code 推荐使用 `deepseek-v4-pro`，也支持 `deepseek-v4-flash`。创�
 
 | 字段 | 说明 |
 | ---- | ---- |
-| `env.MODEL` | DeepSeek 模型名称，推荐 `deepseek-v4-pro` |
+| `env.MODEL` | DeepSeek 模型名称，默认 `deepseek-flash` |
 | `env.BASE_URL` | DeepSeek API 地址，默认 `https://api.deepseek.com` |
 | `env.API_KEY` | DeepSeek API Key |
 | `thinkingEnabled` | 是否启用思考模式 |
@@ -73,6 +73,19 @@ Deep Code 会在当前目录中启动交互式界面。你可以直接输入任�
 ```bash
 deepcode -p "总结这个项目"
 ```
+
+### 非交互执行与会话选择
+
+下面的命令执行一次任务，并以 JSON 对象的形式输出助手的最后一条回复。
+
+```bash
+deepcode -x -p "总结这个项目" --json
+```
+
+- `-x`（`--exec`）需要非空的 `-p`（`--prompt`）。省略 `--json` 时输出回复文本。需要确认权限或回答问题时，非交互执行会失败，可改用交互模式。
+- `--last`（`-l`）恢复当前项目最近的会话，`--resume <UUID>`（`-r`）恢复指定会话。交互模式下单独使用 `--resume` 可打开会话列表。
+- `--fork [UUID]`（`-f`）复制指定会话，省略 ID 时复制最近的会话。`--last`、`--resume` 和 `--fork` 互斥。
+- `--json` 和 `--session-id <UUID>` 仅用于 `--exec`。`--session-id` 给新会话指定未使用的 UUID，不能与恢复或复制会话的选项组合。
 
 ## 第一次可以这样问
 
@@ -107,6 +120,7 @@ deepcode -p "总结这个项目"
 | 操作 | 用法 |
 | ---- | ---- |
 | 发送消息 | `Enter` |
+| 切换规划模式和默认模式 | `Shift+Tab` |
 | 输入多行 | `Shift+Enter` 或 `Ctrl+J` |
 | 中断当前回复 | `Esc` |
 | 粘贴图片 | `Ctrl+V` (macOS / Linux) 或 `Alt+V` (Windows) |
@@ -121,7 +135,10 @@ deepcode -p "总结这个项目"
 | `/new` | 开始新对话 |
 | `/resume` | 选择历史对话继续 |
 | `/fork` | 从当前对话创建独立的新会话 |
-| `/continue` | 继续当前对话，或恢复最近的对话 |
+| `/continue` | 继续当前对话，或打开历史会话列表 |
+| `/compact` | 手动压缩当前对话上下文 |
+| `/plan` | 进入规划模式，也可用 `/plan <任务>` 直接提交规划请求 |
+| `/experimental` | 配置实验功能，如思维链摘要 |
 | `/copy` | 将最近一条助手回复的文本复制到剪贴板 |
 | `/model` | 切换模型、思考模式和推理强度 |
 | `/permissions` | 交互式配置工具权限 |
@@ -129,7 +146,7 @@ deepcode -p "总结这个项目"
 | `/skills` | 查看可用 Agent Skills |
 | `/mcp` | 查看 MCP 服务状态和可用工具 |
 | `/undo` | 将代码和/或对话恢复到之前的状态 |
-| `/raw` | 切换显示模式 |
+| `/raw` | 打开显示模式菜单，或在命令后指定 `lite`、`normal` 或 `raw-scrollback` |
 | `/exit` | 退出 Deep Code |
 
 ## 为项目添加说明

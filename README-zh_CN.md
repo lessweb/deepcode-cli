@@ -61,6 +61,7 @@ Skills 会按以下优先级扫描：
 | Project | `./.agents/skills/`   | 跨客户端互操作                |
 | User    | `~/.deepcode/skills/` | Deep Code 原生位置            |
 | User    | `~/.agents/skills/`   | 跨客户端互操作                |
+| Global  | `built-in`            | Deep Code 内置 skills         |
 
 ### **为 DeepSeek 优化**
 - 专门为 DeepSeek 模型性能调优。
@@ -72,6 +73,7 @@ Skills 会按以下优先级扫描：
 | 斜杠命令        | 操作                               |
 |-------------|----------------------------------|
 | `/`         | 打开 skills / 命令菜单                 |
+| `/plan`     | 进入 Plan 模式，或用 `/plan <任务>` 直接提交规划请求 |
 | `/new`      | 开始新对话                            |
 | `/resume`   | 选择历史对话继续                         |
 | `/fork`     | 从当前对话创建独立的新会话                    |
@@ -81,7 +83,7 @@ Skills 会按以下优先级扫描：
 | `/model`    | 切换模型、思考模式和推理强度                   |
 | `/experimental` | 配置实验功能，如思维链摘要                  |
 | `/permissions` | 配置工具权限                          |
-| `/raw`      | 切换显示模式（Normal / Lite / Raw 滚动回溯） |
+| `/raw`      | 选择显示模式（Normal / Lite / Raw 滚动回溯） |
 | `/init`     | 初始化 AGENTS.md 文件                 |
 | `/skills`   | 列出可用 skills                      |
 | `/mcp`      | 查看 MCP 服务器状态和可用工具                |
@@ -91,6 +93,7 @@ Skills 会按以下优先级扫描：
 | 按键            | 操作                 |
 |---------------|--------------------|
 | `Enter`       | 发送消息               |
+| `Shift+Tab`   | 切换规划模式和默认模式 |
 | `Shift+Enter` | 插入换行（也可用 `Ctrl+J`） |
 | `Ctrl+V`      | 从剪贴板粘贴图片（Windows系统是`Alt+V`）           |
 | `Ctrl+Y`      | 将输入框中的文本复制到剪贴板 |

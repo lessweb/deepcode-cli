@@ -16,17 +16,10 @@ MCP tools are named in Deep Code using the format `mcp__<service_name>__<tool_na
 
 ## Configuring MCP Servers
 
-Edit `~/.deepcode/settings.json` and add the `mcpServers` field:
+Add `mcpServers` to project settings (`.deepcode/settings.json`) or user settings (`~/.deepcode/settings.json`). If the field exists, merge the desired server into it and preserve other settings.
 
 ```json
 {
-  "env": {
-    "MODEL": "deepseek-v4-pro",
-    "BASE_URL": "https://api.deepseek.com",
-    "API_KEY": "sk-..."
-  },
-  "thinkingEnabled": true,
-  "reasoningEffort": "max",
   "mcpServers": {
     "<service_name>": {
       "command": "<executable>",
@@ -41,11 +34,11 @@ Edit `~/.deepcode/settings.json` and add the `mcpServers` field:
 
 ### Configuration Fields
 
-| Field     | Type     | Required | Description                                                                                                                                                      |
-| --------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Field     | Type     | Required | Description                                                                                                                                                        |
+| --------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `command` | string   | Yes      | Path or command of the MCP server executable (e.g., `npx`, `node`, `python`). When the command is `npx`, Deep Code automatically prepends `-y` to the arguments. |
-| `args`    | string[] | No       | List of arguments to pass to the command                                                                                                                         |
-| `env`     | object   | No       | Environment variables (e.g., API keys) to pass to the MCP server process                                                                                         |
+| `args`    | string[] | No       | List of arguments to pass to the command                                                                                                                           |
+| `env`     | object   | No       | Environment variables (e.g., API keys) to pass to the MCP server process                                                                                           |
 
 ## Common MCP Examples
 
@@ -160,12 +153,12 @@ The AI will automatically invoke the `mcp__github__search_issues` tool to comple
 
 An MCP tool name consists of three parts: `mcp__<service_name>__<tool_name>`
 
-| Service    | Tool Name               | Full Invocation Name                       |
-| ---------- | ----------------------- | ------------------------------------------ |
-| github     | search_code             | `mcp__github__search_code`                 |
-| github     | create_pull_request     | `mcp__github__create_pull_request`         |
-| playwright | browser_navigate        | `mcp__playwright__browser_navigate`        |
-| playwright | browser_take_screenshot | `mcp__playwright__browser_take_screenshot` |
+| Service    | Tool Name               | Full Invocation Name                        |
+| ---------- | ----------------------- | ------------------------------------------- |
+| github     | search_code             | `mcp__github__search_code`                  |
+| github     | create_pull_request     | `mcp__github__create_pull_request`          |
+| playwright | browser_navigate        | `mcp__playwright__browser_navigate`         |
+| playwright | browser_take_screenshot | `mcp__playwright__browser_take_screenshot`  |
 
 You can view the list of tools provided by each server using `/mcp`.
 

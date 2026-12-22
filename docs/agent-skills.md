@@ -204,7 +204,7 @@ Deep Code CLI 支持自动和手动两种调用方式。
 
 ### 自动调用
 
-每次用户输入后，Deep Code 会根据可用 skills 的 `name` 和 `description` 判断哪些 skill 与任务匹配。匹配到的 skill 会被加载到当前会话中。
+Deep Code 根据每个 skill 的 `name` 和 `description` 匹配当前任务，实际调用时才加载完整指令。
 
 自动调用规则：
 

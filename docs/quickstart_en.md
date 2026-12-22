@@ -25,12 +25,12 @@ deepcode --version
 
 ## Configure DeepSeek-V4
 
-Deep Code recommends `deepseek-v4-pro` and also supports `deepseek-v4-flash`. Create `~/.deepcode/settings.json` and add your DeepSeek model configuration:
+Deep Code defaults to `deepseek-flash` and also supports `deepseek-v4-pro` and `deepseek-v4-flash`. Create `~/.deepcode/settings.json` and add your DeepSeek model configuration:
 
 ```json
 {
   "env": {
-    "MODEL": "deepseek-v4-pro",
+    "MODEL": "deepseek-flash",
     "BASE_URL": "https://api.deepseek.com",
     "API_KEY": "sk-..."
   },
@@ -45,7 +45,7 @@ Common fields:
 
 | Field | Description |
 | ----- | ----------- |
-| `env.MODEL` | DeepSeek model name, recommended `deepseek-v4-pro` |
+| `env.MODEL` | DeepSeek model name, default `deepseek-flash` |
 | `env.BASE_URL` | DeepSeek API endpoint, default `https://api.deepseek.com` |
 | `env.API_KEY` | DeepSeek API key |
 | `thinkingEnabled` | Whether to enable thinking mode |
@@ -73,6 +73,19 @@ To start with an initial prompt:
 ```bash
 deepcode -p "Summarize this project"
 ```
+
+### Non-interactive execution and session selection
+
+Run a single task in a script and print the final assistant message as one JSON object.
+
+```bash
+deepcode -x -p "Summarize this project" --json
+```
+
+- `-x` (`--exec`) requires a non-empty `-p` (`--prompt`). Omit `--json` for plain text. If the task needs permission confirmation or user input, execution fails. Use interactive mode for those tasks.
+- `--last` (`-l`) resumes the latest session in this project. `--resume <UUID>` (`-r`) resumes a specific session. In interactive mode, bare `--resume` opens the session picker.
+- `--fork [UUID]` (`-f`) copies the specified session or the latest one if the ID is omitted. Choose only one of `--last`, `--resume` and `--fork`.
+- Both `--json` and `--session-id <UUID>` require `--exec`. Use `--session-id` to assign an unused UUID to a new session. It cannot be combined with resume or fork options.
 
 ## Try These First
 
@@ -107,6 +120,7 @@ Before editing files, propose a plan for adding pagination to the user list.
 | Action | Key |
 | ------ | --- |
 | Send message | `Enter` |
+| Switch between Plan Mode and Default Mode | `Shift+Tab` |
 | Insert a newline | `Shift+Enter` or `Ctrl+J` |
 | Interrupt the current response | `Esc` |
 | Paste an image | `Ctrl+V` (macOS / Linux) or `Alt+V` (Windows) |
@@ -121,7 +135,10 @@ Type `/` in the input box to open the command menu.
 | `/new` | Start a new conversation |
 | `/resume` | Choose a previous conversation to continue |
 | `/fork` | Fork the current conversation |
-| `/continue` | Continue the current conversation or resume the latest one |
+| `/continue` | Continue the active conversation or open the session picker |
+| `/compact` | Manually compact the current conversation |
+| `/plan` | Enter Plan Mode or submit a planning request with `/plan <task>` |
+| `/experimental` | Configure experimental features such as reasoning summaries |
 | `/copy` | Copy the last assistant response's text to the clipboard |
 | `/model` | Switch model, thinking mode, and reasoning effort |
 | `/permissions` | Configure tool permissions interactively |
@@ -129,7 +146,7 @@ Type `/` in the input box to open the command menu.
 | `/skills` | Show available Agent Skills |
 | `/mcp` | Show MCP server status and available tools |
 | `/undo` | Restore code and/or conversation to an earlier point |
-| `/raw` | Change the display mode |
+| `/raw` | Open the display mode menu or specify `lite`, `normal` or `raw-scrollback` |
 | `/exit` | Quit Deep Code |
 
 ## Add Project Instructions

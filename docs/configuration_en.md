@@ -20,6 +20,8 @@ Deep Code uses the `settings.json` file for persistent configuration, supporting
 | User settings file  | `~/.deepcode/settings.json`               | Applies to all Deep Code sessions for the current user.               |
 | Project settings file | `<project root>/.deepcode/settings.json` | Takes effect only when running Deep Code in that specific project. Project settings override user settings. |
 
+With `deepcode -s ./custom.json` (`--settings`), Deep Code reads the specified file and skips the default project settings file. Relative paths resolve from the project root. User settings and environment overrides still apply.
+
 ### Available Settings in `settings.json`
 
 The following are all the top-level fields supported in `settings.json`, along with the sub-fields inside `env`:
@@ -208,7 +210,7 @@ The script receives a search query as an argument and outputs results in JSON fo
 
 Deep Code supports the latest [DeepSeek official web search API](https://api-docs.deepseek.com/guides/search). Set `deepseekSearchApiEnabled: true` to enable it when the `BASE_URL` is `https://api.deepseek.com`. According to the official documentation as of October 30, 2026, web search is billed per request, rather than by tokens or the number of results returned, at $0.75 per 1,000 successful requests.
 
-`deepseekSearchApiEnabled` defaults to `false`. When disabled or using another API address, the existing search behavior applies.
+`deepseekSearchApiEnabled` defaults to `false`. If this option is off or you use a different API address, Deep Code uses your `webSearchTool` script if configured. Otherwise, it uses the default search.
 
 #### `enabledSkills` — Skill Enablement
 
@@ -224,7 +226,7 @@ Controls whether skills are included during skill scanning. Keys are resolved sk
 ```
 
 - Missing entries are enabled by default.
-- Setting a skill to `false` hides every skill with that resolved `name`, across project and user skill roots.
+- Setting a skill to `false` hides all skills with that name, including bundled skills.
 - Project settings override user settings per skill. If the project setting omits a skill, the user setting is used.
 
 #### `mcpServers` — MCP Servers
@@ -253,7 +255,7 @@ Configuration for MCP (Model Context Protocol) servers. The value is a key-value
 
 > When `command` is `npx`, Deep Code automatically prepends `-y` to the arguments.
 
-For detailed MCP usage instructions, refer to [mcp.md](mcp.md).
+For detailed MCP usage instructions, refer to [mcp_en.md](mcp_en.md).
 
 #### `debugLogEnabled` — Debug Log
 

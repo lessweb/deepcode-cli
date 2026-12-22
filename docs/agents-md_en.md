@@ -52,6 +52,8 @@ Common choices:
 | `.deepcode/AGENTS.md` | Rules intended only for Deep Code |
 | `~/.deepcode/AGENTS.md` | Personal defaults for repositories without project instructions |
 
+Deep Code checks `./.deepcode/AGENTS.md`, `./AGENTS.md` and `~/.deepcode/AGENTS.md` in that order. It loads only the first readable file with non-empty content.
+
 ## Recommended Structure
 
 Keep it short, clear, and actionable. Start with sections like these:

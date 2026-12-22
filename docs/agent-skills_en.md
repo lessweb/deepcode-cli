@@ -204,7 +204,7 @@ Deep Code CLI supports automatic and manual skill invocation.
 
 ### Automatic Invocation
 
-After each user message, Deep Code checks the available skills' `name` and `description` fields and selects the skills that match the task. Matching skills are loaded into the current session.
+Deep Code matches skills to the current task using each skill's `name` and `description`. It loads the full instructions only when it invokes the skill.
 
 Automatic invocation rules:
 

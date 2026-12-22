@@ -47,7 +47,7 @@ Create `~/.deepcode/settings.json`:
 
 The configuration file is shared with the [Deep Code VSCode extension](https://github.com/lessweb/deepcode-cli) — configure once, use everywhere.
 
-For complete configuration details (multi-level priority, environment variables, etc.), see [docs/configuration.md](docs/configuration.md).
+For complete configuration details (multi-level priority, environment variables, etc.), see [docs/configuration_en.md](docs/configuration_en.md).
 
 ## Key Features
 
@@ -62,6 +62,7 @@ Skills are discovered from these locations, in priority order:
 | Project | `./.agents/skills/`   | Cross-client interoperability |
 | User    | `~/.deepcode/skills/` | Deep Code's native location   |
 | User    | `~/.agents/skills/`   | Cross-client interoperability |
+| Global  | `built-in`            | Skills bundled with Deep Code |
 
 ### **Optimized for DeepSeek**
 - Specifically tuned for DeepSeek model performance.
@@ -73,6 +74,7 @@ Skills are discovered from these locations, in priority order:
 | Slash Command    | Action                                                  |
 |------------------|---------------------------------------------------------|
 | `/`              | Open the skills / commands menu                         |
+| `/plan`          | Enter Plan Mode or submit a planning request with `/plan <task>` |
 | `/new`           | Start a fresh conversation                              |
 | `/resume`        | Choose a previous conversation to continue              |
 | `/fork`          | Fork the current conversation     |
@@ -82,7 +84,7 @@ Skills are discovered from these locations, in priority order:
 | `/model`         | Switch model, thinking mode, and reasoning effort       |
 | `/experimental`  | Configure experimental features, such as reasoning summaries |
 | `/permissions`   | Configure tool permissions                             |
-| `/raw`           | Toggle display mode (Normal / Lite / Raw scrollback)    |
+| `/raw`           | Choose a display mode (Normal / Lite / Raw scrollback)    |
 | `/init`          | Initialize an AGENTS.md file (LLM project instructions) |
 | `/skills`        | List available skills                                   |
 | `/mcp`           | View MCP server status and available tools              |
@@ -92,6 +94,7 @@ Skills are discovered from these locations, in priority order:
 | Key              | Action                                                   |
 |------------------|----------------------------------------------------------|
 | `Enter`          | Send the prompt                                          |
+| `Shift+Tab`      | Switch between Plan Mode and Default Mode                |
 | `Shift+Enter`    | Insert a newline (also `Ctrl+J`)                         |
 | `Ctrl+V`         | Paste an image from the clipboard (`Alt+V` on Windows)    |
 | `Ctrl+Y`         | Copy input text to clipboard       |
@@ -148,7 +151,7 @@ DeepCode Plus API Key: sk-··· (paste and press Enter)
 
 Deep Code supports MCP (Model Context Protocol) to connect external services such as GitHub, browsers, databases, and more. Configure the `mcpServers` field in `settings.json` to enable it, then use the `/mcp` command to view MCP server status and available tools.
 
-For detailed setup instructions, see: [docs/mcp.md](docs/mcp.md)
+For detailed setup instructions, see: [docs/mcp_en.md](docs/mcp_en.md)
 
 ### How to configure Deep Code to send notifications after a task completes?
 
@@ -158,7 +161,7 @@ For detailed configuration instructions, see: [docs/notify_en.md](docs/notify_en
 
 ### Does Deep Code only support YOLO mode?
 
-No. Deep Code has a built-in fine-grained permission control mechanism that lets you confirm operations before the AI assistant executes shell commands, reads/writes files, accesses the network, and more. You can configure each permission scope's policy — always allow, always ask, or deny — via the `permissions` field in `settings.json`. See [docs/permission.md](docs/permission.md) for details.
+No. Deep Code has a built-in fine-grained permission control mechanism that lets you confirm operations before the AI assistant executes shell commands, reads/writes files, accesses the network, and more. You can configure each permission scope's policy — always allow, always ask, or deny — via the `permissions` field in `settings.json`. See [docs/permission_en.md](docs/permission_en.md) for details.
 
 ## DeepCode Plus
 
