@@ -316,6 +316,8 @@ function renderTableBorder(rows: string[][], maxWidth?: number): string {
 // ---------------------------------------------------------------------------
 
 function renderInlineLine(line: string): string {
+  if (/^\s*<\/?proposed_plan>\s*$/.test(line)) return chalk.gray(line);
+
   const headingMatch = /^(\s*)(#{1,6})\s+(.*)$/.exec(line);
   if (headingMatch) {
     const [, lead, hashes, content] = headingMatch;
