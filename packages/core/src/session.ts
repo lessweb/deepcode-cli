@@ -1017,11 +1017,14 @@ export class SessionManager {
           }
         }
       }
+      // The SDK may end iteration without throwing when the caller cancels.
+      this.throwIfAborted(outerSignal);
       if (!streamCompleted) {
         throw new LlmStreamDisconnectedError();
       }
     } catch (error) {
       const streamError = idleTimedOut ? new LlmStreamIdleTimeoutError() : error;
+      if (this.isAbortLikeError(streamError)) throw streamError;
       this.logChatCompletionDebug(debug, {
         timestamp: new Date().toISOString(),
         location: debug?.location ?? "SessionManager.createChatCompletionStream:stream",

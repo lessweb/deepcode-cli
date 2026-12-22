@@ -753,13 +753,35 @@ function App({
     ]
   );
 
-  const handleInterrupt = useCallback(() => {
-    if (compactionControllerRef.current) {
-      compactionControllerRef.current.abort();
-      return;
-    }
-    sessionManager.interruptActiveSession();
-  }, [sessionManager]);
+  const restoreQueuedPrompt = useCallback(({ content }: QueuedMessage) => {
+    setPromptDraft({
+      nonce: Date.now(),
+      text: content.text ?? "",
+      imageUrls: content.imageUrls ?? [],
+      selectedSkills: content.skills,
+      planMode: content.planMode,
+    });
+    setPlanMode(Boolean(content.planMode));
+  }, []);
+
+  const handleInterrupt = useCallback(
+    (canRestorePrompt: boolean) => {
+      if (compactionControllerRef.current) {
+        compactionControllerRef.current.abort();
+        return;
+      }
+      // Interrupting pauses the queue and clears the preparing prompt ID.
+      const sessionId = sessionManager.getActiveSessionId();
+      const id = canRestorePrompt && sessionId ? sessionManager.getPreparingPromptId(sessionId) : undefined;
+      const queued =
+        sessionId && id ? sessionManager.listQueuedMessages(sessionId).find((item) => item.id === id) : undefined;
+      sessionManager.interruptActiveSession();
+      if (queued && sessionManager.removeQueuedMessage(queued.sessionId, queued.id)) {
+        restoreQueuedPrompt(queued);
+      }
+    },
+    [sessionManager, restoreQueuedPrompt]
+  );
 
   const handleToggleProcessStdout = useCallback(() => {
     setShowProcessStdout(true);
@@ -1019,14 +1041,7 @@ function App({
           const queued = sessionManager.beginQueuedMessageEdit(sessionId, target.message.id);
           if (queued) {
             setEditingQueue({ sessionId, id: queued.id });
-            setPromptDraft({
-              nonce: Date.now(),
-              text: queued.content.text ?? "",
-              imageUrls: queued.content.imageUrls ?? [],
-              selectedSkills: queued.content.skills,
-              planMode: queued.content.planMode,
-            });
-            setPlanMode(Boolean(queued.content.planMode));
+            restoreQueuedPrompt(queued);
           } else setErrorLine("This message is no longer pending.");
         }
         setView("chat");
@@ -1059,7 +1074,7 @@ function App({
       }
       reloadActiveSessionView(sessionId);
     },
-    [reloadActiveSessionView, refreshSessionsList, refreshSkills, sessionManager]
+    [reloadActiveSessionView, refreshSessionsList, refreshSkills, sessionManager, restoreQueuedPrompt]
   );
 
   const handleRawModeChange = useCallback(

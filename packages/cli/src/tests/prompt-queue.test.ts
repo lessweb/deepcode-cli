@@ -12,7 +12,7 @@ import { UndoSelector, type QueueUndoTarget } from "../ui/views/UndoSelector";
 import { isBusyCommandAllowed, BUILTIN_SLASH_COMMANDS } from "../ui/core/slash-commands";
 import { terminal } from "./terminal-helper";
 
-test("submitted prompts display during preparation and appear once after consumption", async (t) => {
+async function queueHarness(t: TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-prompt-display-"));
   const originalEnv = process.env;
   process.env = Object.fromEntries(Object.entries(originalEnv).filter(([key]) => !key.startsWith("DEEPCODE_")));
@@ -24,6 +24,8 @@ test("submitted prompts display during preparation and appear once after consump
   const preparation = new Promise<void>((resolve) => (releasePreparation = resolve));
   let releaseMatching!: () => void;
   const matching = new Promise<void>((resolve) => (releaseMatching = resolve));
+  let releaseCompletion!: () => void;
+  const completion = new Promise<void>((resolve) => (releaseCompletion = resolve));
   const managerRef: { current?: SessionManager } = {};
   t.mock.method(SessionManager.prototype, "initMcpServers", async function (this: SessionManager) {
     managerRef.current = this;
@@ -38,7 +40,10 @@ test("submitted prompts display during preparation and appear once after consump
       }),
       maybeGenerateSessionTitle: () => {},
       reportNewPrompt: () => {},
-      requestSessionCompletion: async () => ({ choices: [{ message: { content: "3" } }] }),
+      requestSessionCompletion: async () => {
+        await completion;
+        return { choices: [{ message: { content: "3" } }] };
+      },
     });
   });
   t.mock.method(SessionManager.prototype, "listSkills", async () => []);
@@ -52,6 +57,7 @@ test("submitted prompts display during preparation and appear once after consump
     manager?.interruptActiveSession();
     releasePreparation();
     releaseMatching();
+    releaseCompletion();
     const id = manager?.getActiveSessionId();
     if (id) await manager.waitForSessionIdle(id).catch(() => {});
     manager?.dispose();
@@ -61,6 +67,13 @@ test("submitted prompts display during preparation and appear once after consump
     process.env = originalEnv;
     fs.rmSync(root, { recursive: true, force: true });
   });
+  return { ...h, manager, releasePreparation, releaseMatching, releaseCompletion };
+}
+
+test("submitted prompts display during preparation and appear once after consumption", async (t) => {
+  const h = await queueHarness(t);
+  const { manager, releasePreparation, releaseMatching } = h;
+  h.releaseCompletion();
   await h.send("1+2=");
   await h.send("\r");
   const id = manager.getActiveSessionId()!;
@@ -97,6 +110,104 @@ test("submitted prompts display during preparation and appear once after consump
   assert.equal(h.frame().match(/> 1\+2=/g)?.length, 1);
   assert.deepEqual(manager.listQueuedMessages(id), []);
   assert.doesNotMatch(h.frame(), /pending messages?/);
+});
+
+test("Esc during initialization restores the prompt at its end and only submits the edited text", async (t) => {
+  const h = await queueHarness(t);
+  await h.send("run time sleep 10");
+  await h.send("\r");
+  const id = h.manager.getActiveSessionId()!;
+  assert.equal(h.manager.getSession(id), null);
+  await h.send("\x1b");
+  await h.send("");
+  assert.deepEqual(h.manager.listQueuedMessages(id), []);
+  assert.match(h.frame(), /Interrupted\./);
+  assert.doesNotMatch(h.frame(), /pending messages?|Type your message/);
+  assert.equal(h.frame().match(/run time sleep 10/g)?.length, 1);
+
+  await h.send("0");
+  await h.send("\r");
+  const interrupted = assert.rejects(h.manager.waitForSessionIdle(id), { name: "AbortError" });
+  h.releasePreparation();
+  h.releaseMatching();
+  h.releaseCompletion();
+  await interrupted;
+  await h.manager.waitForSessionIdle(id);
+  assert.deepEqual(
+    h.manager
+      .listSessionMessages(id)
+      .filter((m) => m.role === "user")
+      .map((m) => m.content),
+    ["run time sleep 100"]
+  );
+});
+
+test("Ctrl+C during skill matching restores attachments, skills and plan mode and resubmits at the tail", async (t) => {
+  const h = await queueHarness(t);
+  h.releasePreparation();
+  const content = {
+    text: "original",
+    imageUrls: ["file:///tmp/image.png"],
+    skills: [{ name: "demo", path: "/tmp/demo/SKILL.md", description: "demo", isLoaded: true }],
+    planMode: true,
+  };
+  const running = h.manager.handleUserPrompt(content);
+  await h.send("");
+  const id = h.manager.getActiveSessionId()!;
+  assert.equal(h.manager.getSession(id)?.status, "pending");
+  const later = h.manager.enqueuePrompt(id, { text: "later" });
+  await h.send("\x03");
+  await h.send("");
+  assert.deepEqual(h.manager.listQueuedMessages(id), [later]);
+  assert.match(h.frame(), /1 pending message/);
+  await h.send(" edited");
+  await h.send("\r");
+  const queue = h.manager.listQueuedMessages(id);
+  assert.deepEqual(
+    queue.map((item) => item.content),
+    [later.content, { ...content, text: "original edited" }]
+  );
+  h.releaseMatching();
+  h.releaseCompletion();
+  await running;
+  await h.manager.waitForSessionIdle(id);
+  assert.deepEqual(
+    h.manager
+      .listSessionMessages(id)
+      .filter((m) => m.role === "user")
+      .map((m) => m.content),
+    ["later", "original edited"]
+  );
+});
+
+test("interrupting preparation keeps an unsent draft and the original queue intact", async (t) => {
+  const h = await queueHarness(t);
+  await h.send("first");
+  await h.send("\r");
+  const id = h.manager.getActiveSessionId()!;
+  const queue = h.manager.listQueuedMessages(id);
+  await h.send("next draft");
+  await h.send("\x1b");
+  await h.send("");
+  assert.match(h.frame(), /1 pending message/);
+  assert.deepEqual(h.manager.listQueuedMessages(id), queue);
+  await h.send("!");
+  assert.match(h.frame(), /next draft!/);
+});
+
+test("interrupting a model response leaves later prompts queued", async (t) => {
+  const h = await queueHarness(t);
+  h.releasePreparation();
+  h.releaseMatching();
+  await h.send("first");
+  await h.send("\r");
+  const id = h.manager.getActiveSessionId()!;
+  assert.deepEqual(h.manager.listQueuedMessages(id), []);
+  const later = h.manager.enqueuePrompt(id, { text: "later" });
+  await h.send("\x03");
+  assert.match(h.frame(), /Interrupted\./);
+  assert.match(h.frame(), /Type your message/);
+  assert.deepEqual(h.manager.listQueuedMessages(id), [later]);
 });
 
 async function input(t: TestContext, editing = false) {

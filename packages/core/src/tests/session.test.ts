@@ -4033,6 +4033,41 @@ test("SessionManager honors Retry-After when scheduling a retry", async (t) => {
   assert.equal(response.choices[0].message.content, "complete");
 });
 
+test("SessionManager treats a clean EOF after cancellation as an abort without reporting a failure or retrying", async (t) => {
+  const controller = new AbortController();
+  const client = {
+    chat: {
+      completions: {
+        create: async function* (_request: unknown, { signal }: { signal: AbortSignal }) {
+          yield { choices: [{ delta: { content: "partial" } }] };
+          // The SDK can end iteration normally when its request is cancelled.
+          controller.abort();
+          assert.ok(signal.aborted);
+        },
+      },
+    },
+  };
+  const manager = new SessionManager({
+    projectRoot: process.cwd(),
+    createOpenAIClient: () => ({ client: client as any, model: "test-model", thinkingEnabled: false }),
+    getResolvedSettings: () => ({ model: "test-model" }),
+    renderMarkdown: (text) => text,
+    onAssistantMessage: () => assert.fail("Unexpected failure message"),
+    onLlmRetry: () => assert.fail("Unexpected retry"),
+  });
+  t.after(() => manager.dispose());
+
+  await assert.rejects(
+    (manager as any).createChatCompletionStream(
+      client,
+      { model: "test-model" },
+      { signal: controller.signal },
+      "session"
+    ),
+    { name: "AbortError" }
+  );
+});
+
 test("SessionManager treats a clean EOF without a terminal chunk as a disconnected stream", async () => {
   const controller = new AbortController();
   let retryError = "";

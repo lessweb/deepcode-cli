@@ -132,7 +132,7 @@ type Props = {
   onPlanModeChange: (enabled: boolean) => void;
   editingQueuedMessage?: boolean;
   onCancelQueueEdit?: () => void;
-  onInterrupt: () => void;
+  onInterrupt: (canRestorePrompt: boolean) => void;
   onToggleProcessStdout?: () => void;
   onExitShortcut?: () => void;
   onExternalEditorChange?: (running: boolean, draft?: PromptDraft) => void;
@@ -304,6 +304,7 @@ export const PromptInput = React.memo(function PromptInput({
         ? ` · ctrl+o ${showImagePreviews ? "hide" : "preview"} images`
         : "";
   const emptyPrompt = isEmpty(buffer) && imageUrls.length === 0;
+  const canRestorePrompt = emptyPrompt && selectedSkills.length === 0 && !editingQueuedMessage;
   const processOrPasteHint = emptyPrompt ? " · ctrl+o view output" : pasteHint;
   const busyStatusText =
     loadingText && loadingText.trim()
@@ -489,7 +490,7 @@ export const PromptInput = React.memo(function PromptInput({
           return;
         }
         if (busy) {
-          onInterrupt();
+          onInterrupt(canRestorePrompt);
           setStatusMessage("Interrupting…");
         }
         return;
@@ -535,7 +536,7 @@ export const PromptInput = React.memo(function PromptInput({
 
       if (key.ctrl && (input === "c" || input === "C")) {
         if (busy) {
-          onInterrupt();
+          onInterrupt(canRestorePrompt);
           setStatusMessage("Interrupting…");
         } else if (!isEmpty(buffer)) {
           setBuffer(EMPTY_BUFFER);
