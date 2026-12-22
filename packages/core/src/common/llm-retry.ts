@@ -2,6 +2,7 @@ import { getLlmErrorDetails } from "./llm-error";
 
 export const MAX_LLM_RETRIES = 5;
 export const LLM_STREAM_IDLE_TIMEOUT_MS = 60_000;
+export const LLM_FIRST_CHUNK_TIMEOUT_MS = 600_000;
 
 const BASE_RETRY_DELAY_MS = 800;
 const RETRYABLE_NETWORK_CODES = new Set([
@@ -21,6 +22,13 @@ export class LlmStreamIdleTimeoutError extends Error {
   constructor() {
     super(`Model stream was idle for ${LLM_STREAM_IDLE_TIMEOUT_MS / 1000} seconds.`);
     this.name = "LlmStreamIdleTimeoutError";
+  }
+}
+
+export class LlmFirstChunkTimeoutError extends Error {
+  constructor() {
+    super(`Timed out waiting for the first model chunk after ${LLM_FIRST_CHUNK_TIMEOUT_MS / 1000} seconds.`);
+    this.name = "LlmFirstChunkTimeoutError";
   }
 }
 
@@ -57,7 +65,11 @@ export function getLlmRetryAfterMs(error: unknown, now: number = Date.now()): nu
 }
 
 export function isRetryableLlmError(error: unknown): boolean {
-  if (error instanceof LlmStreamIdleTimeoutError || error instanceof LlmStreamDisconnectedError) {
+  if (
+    error instanceof LlmStreamIdleTimeoutError ||
+    error instanceof LlmFirstChunkTimeoutError ||
+    error instanceof LlmStreamDisconnectedError
+  ) {
     return true;
   }
 

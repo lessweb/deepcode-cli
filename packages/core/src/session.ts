@@ -8,7 +8,10 @@ import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath, pathToFileURL } from "url";
 import matter from "gray-matter";
 import ejs from "ejs";
-import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import type {
+  ChatCompletionCreateParamsStreaming,
+  ChatCompletionMessageParam,
+} from "openai/resources/chat/completions";
 import { launchNotifyScript } from "./common/notify";
 import { buildThinkingRequestOptions } from "./common/openai-thinking";
 import { summarizeReasoning } from "./common/reasoning-summary";
@@ -97,12 +100,11 @@ import {
   getLlmRetryDelayMs,
   getLlmRetryAfterMs,
   isRetryableLlmError,
-  LLM_STREAM_IDLE_TIMEOUT_MS,
   LlmStreamDisconnectedError,
-  LlmStreamIdleTimeoutError,
   MAX_LLM_RETRIES,
   waitForLlmRetry,
 } from "./common/llm-retry";
+import { LlmStreamAttempt } from "./common/llm-stream";
 import { generateToolCallId, getCurrentToolCallBatch } from "./common/tool-call-batch";
 import {
   assertCurrentPermissionReplies,
@@ -821,41 +823,11 @@ export class SessionManager {
     const startedAt = new Date().toISOString();
     const startedAtMs = Date.now();
     let estimatedTokens = 0;
-    this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "start", sessionId);
-
     const outerSignal = options?.signal as AbortSignal | undefined;
-    const attemptController = new AbortController();
-    let idleTimedOut = false;
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
-    let idleTimeoutPromise: Promise<never>;
-    const forwardAbort = () => attemptController.abort(outerSignal?.reason);
-    const clearAttempt = () => {
-      if (idleTimer) {
-        clearTimeout(idleTimer);
-        idleTimer = null;
-      }
-      outerSignal?.removeEventListener("abort", forwardAbort);
-    };
-    const resetIdleTimer = () => {
-      if (idleTimer) {
-        clearTimeout(idleTimer);
-      }
-      idleTimeoutPromise = new Promise((_, reject) => {
-        idleTimer = setTimeout(() => {
-          idleTimedOut = true;
-          const error = new LlmStreamIdleTimeoutError();
-          attemptController.abort(error);
-          reject(error);
-        }, LLM_STREAM_IDLE_TIMEOUT_MS);
-      });
-    };
-    if (outerSignal?.aborted) {
-      forwardAbort();
-    } else {
-      outerSignal?.addEventListener("abort", forwardAbort, { once: true });
-    }
-    resetIdleTimer();
-    const attemptOptions = { ...options, signal: attemptController.signal, maxRetries: 0 };
+    this.throwIfAborted(outerSignal);
+    const attempt = new LlmStreamAttempt(outerSignal);
+    this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "start", sessionId);
+    const attemptOptions = { ...options, signal: attempt.signal, maxRetries: 0 };
 
     const streamRequest = {
       ...request,
@@ -868,17 +840,16 @@ export class SessionManager {
 
     let response: unknown;
     try {
-      response = await Promise.race([
-        (
-          client.chat.completions.create as unknown as (
-            body: Record<string, unknown>,
-            options?: Record<string, unknown>
-          ) => Promise<unknown>
-        )(streamRequest, attemptOptions),
-        idleTimeoutPromise!,
-      ]);
-    } catch (error) {
-      const requestError = idleTimedOut ? new LlmStreamIdleTimeoutError() : error;
+      const pending = client.chat.completions.create(
+        streamRequest as ChatCompletionCreateParamsStreaming,
+        attemptOptions
+      );
+      // Custom clients can return an already parsed stream without SDK helpers.
+      response =
+        typeof pending?.asResponse === "function"
+          ? attempt.parseResponse(await attempt.waitFor(pending.asResponse()), client)
+          : await attempt.waitFor(pending);
+    } catch (requestError) {
       this.logChatCompletionDebug(debug, {
         timestamp: new Date().toISOString(),
         location: debug?.location ?? "SessionManager.createChatCompletionStream:create",
@@ -900,13 +871,13 @@ export class SessionManager {
         error: getLlmErrorDetails(requestError),
         request: streamRequest,
       });
-      clearAttempt();
+      attempt.dispose(true);
       this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "end", sessionId);
       throw requestError;
     }
 
     if (!response || typeof (response as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] !== "function") {
-      clearAttempt();
+      attempt.dispose();
       this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "end", sessionId);
       this.logChatCompletionDebug(debug, {
         timestamp: new Date().toISOString(),
@@ -976,12 +947,12 @@ export class SessionManager {
     try {
       const iterator = (response as AsyncIterable<Record<string, unknown>>)[Symbol.asyncIterator]();
       for (;;) {
-        const item = await Promise.race([iterator.next(), idleTimeoutPromise!]);
+        const item = await attempt.waitFor(iterator.next());
         if (item.done) {
           break;
         }
         const chunk = item.value;
-        resetIdleTimer();
+        attempt.receivedChunk();
         if (debug?.enabled) {
           responseChunks.push(chunk);
         }
@@ -1063,8 +1034,7 @@ export class SessionManager {
         throw new LlmStreamDisconnectedError();
       }
       succeeded = true;
-    } catch (error) {
-      const streamError = idleTimedOut ? new LlmStreamIdleTimeoutError() : error;
+    } catch (streamError) {
       if (this.isAbortLikeError(streamError)) throw streamError;
       this.logChatCompletionDebug(debug, {
         timestamp: new Date().toISOString(),
@@ -1090,7 +1060,7 @@ export class SessionManager {
       });
       throw streamError;
     } finally {
-      clearAttempt();
+      attempt.dispose(!succeeded);
       clearTimeout(snapshotTimer);
       const finalContent = succeeded && streamAssistant && lastSnapshotAt !== undefined ? content : undefined;
       this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "end", sessionId, undefined, finalContent);
