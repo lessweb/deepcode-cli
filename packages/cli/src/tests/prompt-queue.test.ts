@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
+import { pathToFileURL } from "node:url";
 import React from "react";
 import { SessionManager } from "@vegamo/deepcode-core";
 import App from "../ui/views/App";
@@ -67,7 +68,7 @@ async function queueHarness(t: TestContext) {
     process.env = originalEnv;
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return { ...h, manager, releasePreparation, releaseMatching, releaseCompletion };
+  return { ...h, root, manager, releasePreparation, releaseMatching, releaseCompletion };
 }
 
 test("submitted prompts display during preparation and appear once after consumption", async (t) => {
@@ -147,8 +148,8 @@ test("Ctrl+C during skill matching restores attachments, skills and plan mode an
   h.releasePreparation();
   const content = {
     text: "original",
-    imageUrls: ["file:///tmp/image.png"],
-    skills: [{ name: "demo", path: "/tmp/demo/SKILL.md", description: "demo", isLoaded: true }],
+    imageUrls: [pathToFileURL(path.join(h.root, "image.png")).href],
+    skills: [{ name: "demo", path: path.join(h.root, "demo", "SKILL.md"), description: "demo", isLoaded: true }],
     planMode: true,
   };
   const running = h.manager.handleUserPrompt(content);
