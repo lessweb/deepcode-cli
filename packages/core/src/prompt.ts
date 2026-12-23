@@ -5,6 +5,7 @@ import * as path from "path";
 import ejs from "ejs";
 import matter from "gray-matter";
 import { fileURLToPath } from "url";
+import corePackage from "../package.json" with { type: "json" };
 import { findGitBashPath, resolveShellPath } from "./common/shell-utils";
 import { supportsMultimodal, type MultimodalMode } from "./common/model-capabilities";
 
@@ -277,11 +278,14 @@ export function getRuntimeContext(projectRoot: string, model?: string, addWorkin
   const env = {
     "root path": projectRoot,
     pwd: projectRoot,
-    "additional working dirs": addWorkingDirs.map((directory) =>
-      path.isAbsolute(directory) ? path.resolve(directory) : path.resolve(projectRoot, directory)
-    ),
+    "additional working dirs": addWorkingDirs.length
+      ? addWorkingDirs.map((directory) =>
+          path.isAbsolute(directory) ? path.resolve(directory) : path.resolve(projectRoot, directory)
+        )
+      : undefined,
     homedir: os.homedir(),
     "system info": uname,
+    harness: `deepcode@${corePackage.version}`,
     "shell path": shellPath,
     ...shellModeOpts,
     ...runtimeVersions,

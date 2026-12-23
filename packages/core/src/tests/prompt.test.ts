@@ -291,8 +291,15 @@ test("getRuntimeContext includes current date, model guidance, and additional wo
   assert.equal(prompt.includes("当前LLM模型为deepseek-v4-pro，对话中可通过/model命令切换模型。"), true);
   assert.equal(prompt.includes("# Local Workspace Environment"), true);
   assert.equal(prompt.includes('"root path": "/tmp/project"'), true);
+  assert.equal(prompt.includes('"additional working dirs"'), true);
   assert.equal(prompt.includes(JSON.stringify(path.resolve("/tmp/project", "../shared"))), true);
   assert.equal(prompt.includes(JSON.stringify(path.resolve("/tmp/project", "/opt/project"))), true);
+  assert.equal(getRuntimeContext("/tmp/project").includes('"additional working dirs"'), false);
+  assert.equal(getRuntimeContext("/tmp/project", undefined, []).includes('"additional working dirs"'), false);
+
+  const { version } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
+  assert.equal(prompt.includes(`"harness": "deepcode@${version}"`), true);
+  assert.match(prompt, /"system info": .*\n\s*"harness":/);
 });
 
 test("getSystemPrompt renders Read docs for non-multimodal models", () => {
