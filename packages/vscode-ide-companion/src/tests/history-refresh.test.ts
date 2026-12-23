@@ -47,6 +47,7 @@ function setup(editing: boolean) {
     currentThinkingBubble: null,
     lastMessageRole: "user",
     historyToken: null,
+    hideToolParamsTooltip: () => {},
     loadingOlderHistory: false,
     inputHistory: [],
     historyCursor: -1,
@@ -120,4 +121,53 @@ test("a history refresh for another session leaves the active page untouched", (
   assert.equal(context.messages.innerHTML, "old history");
   assert.equal(context.currentAskPermissions[0].toolCallId, "old-call");
   assert.notEqual(context.pendingPermissionReply, null);
+});
+
+test("refreshing history cancels both pending and visible tool parameter hints without mouseleave", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { context } = setup(false);
+  const param = Object.assign(new EventTarget(), {
+    isConnected: true,
+    matches: () => true,
+    textContent: "git status --short",
+    getBoundingClientRect: () => ({ left: 80, bottom: 120 }),
+  });
+  let visible = false;
+  const tooltip = {
+    textContent: "",
+    style: {},
+    remove: () => {
+      visible = false;
+    },
+  };
+  const bubble = {
+    appendChild: () => {
+      visible = true;
+    },
+  };
+  Object.assign(context, {
+    param,
+    bubble,
+    setTimeout,
+    clearTimeout,
+    window: new EventTarget(),
+    messages: Object.assign(new EventTarget(), context.messages),
+    document: Object.assign(new EventTarget(), context.document, { createElement: () => tooltip }),
+  });
+  vm.runInContext(
+    html.slice(html.indexOf("      function addToolParamsTooltip("), html.indexOf("      function formatElapsedTime(")),
+    context
+  );
+  vm.runInContext("addToolParamsTooltip(param, bubble)", context);
+  param.dispatchEvent(new Event("mouseenter"));
+  vm.runInContext(refreshHandler, context);
+  t.mock.timers.tick(500);
+  assert.equal(visible, false);
+
+  param.dispatchEvent(new Event("mouseenter"));
+  t.mock.timers.tick(500);
+  assert.equal(visible, true);
+  assert.equal(tooltip.textContent, param.textContent);
+  vm.runInContext(refreshHandler, context);
+  assert.equal(visible, false);
 });
