@@ -179,6 +179,10 @@ function getLegacyProjectCode(projectRoot: string): string {
   return projectRoot.replace(/[\\/]/g, "-").replace(/:/g, "");
 }
 
+function isWindowsIndexContention(code: string | undefined): boolean {
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
+}
+
 function sanitizeProjectCodePart(value: string): string {
   return value
     .replace(/[^A-Za-z0-9._-]/g, "-")
@@ -3312,7 +3316,9 @@ ${agentInstructions}
         unlock = lockfile.lockSync(sessionsIndexPath, { realpath: false });
         break;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ELOCKED" || Date.now() >= deadline) throw error;
+        // Windows can deny mkdir while another writer's lock directory is pending deletion.
+        const { code } = error as NodeJS.ErrnoException;
+        if ((code !== "ELOCKED" && !isWindowsIndexContention(code)) || Date.now() >= deadline) throw error;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       }
     }
@@ -3348,8 +3354,7 @@ ${agentInstructions}
           break;
         } catch (error) {
           const { code } = error as NodeJS.ErrnoException;
-          if (process.platform !== "win32" || delay > 160 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? ""))
-            throw error;
+          if (delay > 160 || !isWindowsIndexContention(code)) throw error;
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
         }
       }
