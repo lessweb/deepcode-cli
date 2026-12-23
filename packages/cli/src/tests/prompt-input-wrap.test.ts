@@ -99,7 +99,7 @@ test("PromptInput uses the same Chinese wrapping in highlighted history previews
   const props = { ...inputProps(submissions), promptHistory: [text] };
   const h = await terminal(t, React.createElement(PromptInput, props), 12);
   await h.send("\x12君不见");
-  assert.match(h.frame(), /> aaaaaa 君\s*\n {2}不见高堂明/);
+  await h.waitForFrame(/> aaaaaa 君\s*\n {2}不见高堂明/);
   await h.send("\r");
   assert.equal(submissions.length, 0);
   await h.send("\r");

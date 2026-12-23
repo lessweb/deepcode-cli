@@ -108,17 +108,17 @@ test("reverse search previews, deduplicates, navigates both directions and accep
   assert.match(h.latest(), /draft/);
   assert.doesNotMatch(h.latest(), /newer NEEDLE/);
   await h.send("needle");
-  assert.match(h.latest(), /newer NEEDLE/);
+  await h.waitForFrame(/newer NEEDLE/);
   await h.send("\x12");
-  assert.match(h.latest(), /older needle/);
+  await h.waitForFrame(/older needle/);
   await h.send("\x1b[A");
   await h.waitForFrame(/disk needle/);
   await h.send("\x1b[A");
   assert.match(h.latest(), /disk needle/);
   await h.send("\x13");
-  assert.match(h.latest(), /older needle/);
+  await h.waitForFrame(/older needle/);
   await h.send("\x1b[B");
-  assert.match(h.latest(), /newer NEEDLE/);
+  await h.waitForFrame(/newer NEEDLE/);
   await h.send("\r\r");
   assert.doesNotMatch(h.latest(), /reverse-i-search:/);
   assert.equal(h.submissions.length, 0);
@@ -132,6 +132,7 @@ test("Esc and Ctrl+C restore cursor, attachments and collapsed paste; search can
   await h.draft({ nonce: 1, text: "original", imageUrls: ["data:image/png;base64,test"] });
   await h.send("\x1b[D");
   await h.send("\x12needle");
+  await h.waitForFrame(/newer NEEDLE/);
   assert.doesNotMatch(h.latest(), /1 image/);
   await h.send("\x03");
   assert.equal(h.interrupted(), 0);
@@ -161,7 +162,7 @@ test("no-match Enter stays in search, paste edits only the query, and fresh draf
   assert.match(h.latest(), /reverse-i-search:/);
   assert.equal(h.submissions.length, 0);
   await h.send("\x15needle");
-  assert.match(h.latest(), /newer NEEDLE/);
+  await h.waitForFrame(/newer NEEDLE/);
   await h.resize(24);
   assert.match(h.latest(), /reverse-i-search:/);
   await h.draft({ nonce: 2, text: "replacement", imageUrls: [] });
@@ -180,6 +181,7 @@ test("accepting history discards original attachments and cancellation preserves
   assert.doesNotMatch(h.latest(), /second/);
   await h.draft({ nonce: 3, text: "with image", imageUrls: ["data:image/png;base64,test"] });
   await h.send("\x12needle");
+  await h.waitForFrame(/newer NEEDLE/);
   await h.send("\r");
   assert.equal(h.submissions.length, 0);
   await h.send("\r");
