@@ -5,9 +5,10 @@ import { fileURLToPath } from "url";
 import * as path from "path";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const testFiles = globSync("*.test.ts", { cwd: __dirname });
+// Start the Git-heavy session suite first so one worker can run the smaller files alongside it.
+const testFiles = ["session.test.ts", ...globSync("*.test.ts", { cwd: __dirname, ignore: "session.test.ts" })];
 
-const result = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=1", ...testFiles], {
+const result = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=2", ...testFiles], {
   stdio: "inherit",
   cwd: __dirname,
 });

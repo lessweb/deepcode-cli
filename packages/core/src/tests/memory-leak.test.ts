@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { GitFileHistory } from "../common/file-history";
 import { SessionManager } from "../session";
 import { handleBashTool } from "../tools/bash-handler";
 import * as state from "../common/state";
@@ -87,7 +88,9 @@ test("SessionManager.deleteSession clears state cache for that session", async (
   assert.equal(state.getFileVersion(sessionId, filePath), 0);
 });
 
-test("SessionManager.createSession auto-prune clears dropped session state cache", async () => {
+test("SessionManager.createSession auto-prune clears dropped session state cache", async (t) => {
+  // Exercise all 61 session lifecycles without launching Git for unrelated file checkpoints.
+  t.mock.method(GitFileHistory.prototype, "ensureSession", () => undefined);
   const home = createTempDir("deepcode-mem-home-");
   const projectRoot = createTempDir("deepcode-mem-workspace-");
   setHomeDir(home);

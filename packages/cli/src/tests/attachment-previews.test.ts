@@ -445,9 +445,8 @@ for (const protocol of ["kitty", "iTerm.app"]) {
       text: "Describe this picture",
       imageUrls: [await imageUrl(82, 282), await imageUrl(208, 192)],
     });
-    await h.flush();
     const imageSequence = protocol === "kitty" ? /a=T,f=100/ : /1337;File=inline=1/;
-    assert.match(h.output(), imageSequence, "queued prompt should display its data URL image");
+    await h.waitForOutput(imageSequence);
     await h.flush();
     h.clear();
     await setTimeout(550);
@@ -455,20 +454,18 @@ for (const protocol of ["kitty", "iTerm.app"]) {
     assert.doesNotMatch(h.output(), imageSequence, "preparation status updates must not resend queued previews");
     h.clear();
     releasePreparation();
-    for (let attempt = 0; attempt < 20 && !imageSequence.test(h.output()); attempt++) await h.flush();
+    await h.waitForOutput(imageSequence);
     const saved = manager
       .listSessionMessages(manager.getActiveSessionId()!)
       .find((message) => message.role === "user")!;
     assert.equal(saved.contentParams, null);
     assert.match(saved.meta!.userPrompt!.imageUrls![0], /^file:/);
-    assert.match(h.output(), imageSequence, "committed prompt must display the persisted file image");
     assert.doesNotMatch(h.output(), /\[image #1\]/, "valid file should not degrade to a placeholder");
     const staticId = /a=T,f=100,t=d,i=(\d+)/.exec(h.output())?.[1];
     h.clear();
     releaseReply();
     await running;
-    await h.flush();
-    assert.match(h.output(), /The image is red/);
+    await h.waitForOutput(/The image is red/);
     assert.doesNotMatch(
       h.output(),
       /> Describe this picture/,

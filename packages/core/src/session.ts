@@ -2968,16 +2968,13 @@ ${agentInstructions}
     if (!trimmed) {
       return false;
     }
-    const entry = this.getSession(sessionId);
-    if (!entry) {
-      return false;
-    }
-    this.updateSessionEntry(sessionId, (existing) => ({
-      ...existing,
-      summary: trimmed,
-      updateTime: new Date().toISOString(),
-    }));
-    return true;
+    return (
+      this.updateSessionEntry(sessionId, (existing) => ({
+        ...existing,
+        summary: trimmed,
+        updateTime: new Date().toISOString(),
+      })) !== null
+    );
   }
 
   listSessionMessages(sessionId: string): SessionMessage[] {
@@ -3343,7 +3340,19 @@ ${agentInstructions}
     const tmp = sessionsIndexPath + "." + crypto.randomUUID() + ".tmp";
     try {
       fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), "utf8");
-      fs.renameSync(tmp, sessionsIndexPath);
+      // Windows can briefly deny replacement while another process reads the index.
+      // Keep the writer lock and retry the rename without unlinking the original.
+      for (let delay = 10; ; delay *= 2) {
+        try {
+          fs.renameSync(tmp, sessionsIndexPath);
+          break;
+        } catch (error) {
+          const { code } = error as NodeJS.ErrnoException;
+          if (process.platform !== "win32" || delay > 160 || !["EPERM", "EACCES", "EBUSY"].includes(code ?? ""))
+            throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+        }
+      }
     } finally {
       fs.rmSync(tmp, { force: true });
     }
