@@ -229,3 +229,4 @@ export type {
 export type { PromptContent, QueuedMessage, QueuePausedReason } from "./prompt-queue";
 
 export type { SessionMessageTarget, SessionMessageTab } from "./session-message-edit";
+export { getSourceRoot, type WorktreeEntry } from "./worktrees";

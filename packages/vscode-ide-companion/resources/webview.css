@@ -148,7 +148,7 @@ body {
   background: var(--vscode-dropdown-background);
   border: 1px solid var(--border-color);
   border-radius: 4px;
-  max-height: 400px;
+  max-height: min(400px, calc(100vh - 60px));
   z-index: 10000;
   display: none;
   box-shadow: 0 4px 12px var(--shadow);
@@ -157,6 +157,58 @@ body {
 
 .session-dropdown.show {
   display: flex;
+}
+
+.picker-scope,
+.picker-footer {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.picker-scope {
+  padding-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.picker-footer {
+  border-top: 1px solid var(--border-color);
+  padding: 8px;
+  line-height: 1.5;
+  max-height: 40%;
+  overflow: auto;
+}
+
+.picker-footer.warning {
+  color: var(--vscode-editorWarning-foreground);
+}
+
+.picker-current {
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.session-dropdown-item.active .picker-current {
+  color: var(--vscode-list-activeSelectionForeground);
+}
+
+.session-dropdown-list.worktree-list .session-dropdown-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 6px;
+}
+
+.worktree-list .session-dropdown-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.worktree-list .session-dropdown-time {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
 }
 
 .session-search-box {
@@ -211,6 +263,7 @@ body {
 }
 
 .session-dropdown-empty {
+  display: block;
   padding: 20px;
   text-align: center;
   color: var(--vscode-descriptionForeground);

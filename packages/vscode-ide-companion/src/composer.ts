@@ -18,6 +18,7 @@ const supportedCommands = new Set<SlashCommandKind>([
   "plan",
   "new",
   "resume",
+  "worktree",
   "continue",
   "init",
   "fork",

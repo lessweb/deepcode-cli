@@ -29,6 +29,7 @@ test("buildSlashCommands prefixes skills before built-ins", () => {
     "new",
     "init",
     "resume",
+    "worktree",
     "fork",
     "continue",
     "compact",

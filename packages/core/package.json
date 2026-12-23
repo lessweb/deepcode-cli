@@ -60,7 +60,7 @@
     "typecheck": "tsc -p ./ --noEmit",
     "build": "tsc -p ./",
     "prepublishOnly": "npm run build",
-    "format": "prettier --write .",
+    "format": "prettier --ignore-path ../../.prettierignore --write .",
     "test": "node src/tests/run-tests.mjs"
   },
   "dependencies": {

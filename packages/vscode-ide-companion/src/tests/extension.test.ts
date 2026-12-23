@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -14,6 +15,8 @@ import {
 import { PromptQueue } from "../../../core/src/prompt-queue.js";
 
 // --- Helpers ---
+
+const deleteConfirmation = randomUUID();
 
 function createMockSessionManager(options?: { sessions?: any[]; messages?: any[]; skills?: any[] }) {
   const sessions = options?.sessions ?? [
@@ -34,7 +37,38 @@ function createMockSessionManager(options?: { sessions?: any[]; messages?: any[]
   let activeSessionId: string | null = sessions[0]?.id ?? null;
 
   const queue = new PromptQueue("session-1");
+  let directory = sessions[0]?.worktreePath ?? "/source";
+  const paths = new Set(["/source", "/linked"]);
   return {
+    getSourceRoot: () => "/source",
+    getWorkingDirectory: () => directory,
+    isWorktreeMissing: (input: string | { worktreePath?: string }) => {
+      const session = typeof input === "string" ? sessions.find((s) => s.id === input) : input;
+      return !paths.has(session?.worktreePath ?? "/source");
+    },
+    listWorktrees: async () =>
+      [...paths].map((path) => ({
+        path,
+        source: path === "/source",
+        current: path === directory,
+        branch: path.slice(1),
+        locked: false,
+        missing: false,
+      })),
+    startWorktreeSession: async (path = "/added") => {
+      paths.add(path);
+      directory = path;
+      activeSessionId = null;
+    },
+    prepareWorktreeDelete: async () => ({ token: deleteConfirmation, dirty: true, unmerged: false }),
+    deleteWorktree: async (path: string, token: string) => {
+      if (token !== deleteConfirmation) throw new Error("Expired confirmation");
+      paths.delete(path);
+      if (directory === path) {
+        directory = "/source";
+        activeSessionId = null;
+      }
+    },
     listUndoTargets: () =>
       messages
         .filter((m: any) => m.role === "user" && m.visible && !m.meta?.isSummary)
@@ -55,6 +89,7 @@ function createMockSessionManager(options?: { sessions?: any[]; messages?: any[]
     getActiveSessionId: () => activeSessionId,
     setActiveSessionId: (id: string | null) => {
       activeSessionId = id;
+      if (id) directory = sessions.find((session) => session.id === id)?.worktreePath ?? "/source";
     },
     listSessionMessages: (_sessionId: string) => messages,
     readSessionHistoryPage: () => ({ messages, cursor: null }),
@@ -790,6 +825,83 @@ test("slash commands reuse session navigation and do not submit local commands a
   await handleWebviewMessage({ type: "slashCommand", command: "continue" }, deps);
   assert.ok(deps.messages.some((m: any) => m.type === "openSessionPicker"));
   await handleWebviewMessage({ type: "slashCommand", command: "exit" }, deps);
+});
+
+test("worktree picker publishes all bindings and starts empty conversations without a prompt", async () => {
+  const deps = createDeps({
+    sessions: [
+      { id: "main", status: "idle" },
+      { id: "linked", status: "idle", worktreePath: "/linked" },
+    ],
+  });
+  deps.sessionManager.handleUserPrompt = async () => assert.fail("Unexpected prompt");
+  await handleWebviewMessage({ type: "slashCommand", command: "worktree" }, deps);
+  const [sessions, picker] = deps.messages as any[];
+  assert.equal(sessions.type, "showSessionsList");
+  assert.deepEqual(
+    sessions.sessions.map((session: any) => session.worktreePath),
+    ["/source", "/linked"]
+  );
+  assert.equal(picker.type, "openWorktreePicker");
+  assert.equal(picker.sourceRoot, "/source");
+  assert.equal(picker.worktrees[0].current, true);
+  for (const [action, path] of [
+    ["select", "/linked"],
+    ["add", "/added"],
+  ]) {
+    deps.messages.length = 0;
+    await handleWebviewMessage({ type: "worktreeAction", action, path: action === "select" ? path : undefined }, deps);
+    assert.equal(deps.sessionManager.getActiveSessionId(), null);
+    assert.ok(deps.messages.some((message: any) => message.type === "closeWorktreePicker"));
+    assert.ok(deps.messages.some((message: any) => message.type === "workingDirectory" && message.path === path));
+    assert.ok(deps.messages.some((message: any) => message.type === "initializeEmpty" && message.fresh));
+    await handleWebviewMessage({ type: "slashCommand", command: "new" }, deps);
+    assert.equal(deps.sessionManager.getWorkingDirectory(), path);
+    assert.equal(deps.sessionManager.listSessions().length, 2);
+  }
+  await handleWebviewMessage({ type: "selectSession", sessionId: "linked" }, deps);
+  assert.equal(deps.sessionManager.getWorkingDirectory(), "/linked");
+});
+
+test("worktree deletion requires a confirmation and leaves missing histories readable", async () => {
+  const deps = createDeps({ sessions: [{ id: "linked", status: "idle", worktreePath: "/linked" }] });
+  const action = { type: "worktreeAction", path: "/linked" };
+  await handleWebviewMessage({ ...action, action: "prepareDelete" }, deps);
+  assert.ok(
+    deps.messages.some((m: any) => m.type === "worktreeDeleteConfirmation" && m.dirty && m.token === deleteConfirmation)
+  );
+  assert.equal(deps.sessionManager.getActiveSessionId(), "linked");
+  await handleWebviewMessage({ ...action, action: "delete", token: "expired" }, deps);
+  assert.ok(deps.messages.some((m: any) => m.type === "worktreeError" && m.message === "Expired confirmation"));
+  assert.equal(deps.sessionManager.getActiveSessionId(), "linked");
+  deps.messages.length = 0;
+  await handleWebviewMessage({ ...action, action: "delete", token: deleteConfirmation }, deps);
+  assert.equal(deps.sessionManager.getActiveSessionId(), null);
+  assert.ok(deps.messages.some((m: any) => m.type === "workingDirectory" && m.path === "/source"));
+  assert.ok(deps.messages.some((m: any) => m.type === "openWorktreePicker" && m.worktrees.length === 1));
+  assert.ok(deps.messages.some((m: any) => m.type === "initializeEmpty" && m.sessions[0].missing));
+  await handleWebviewMessage({ type: "selectSession", sessionId: "linked" }, deps);
+  assert.ok(deps.messages.some((m: any) => m.type === "loadSession" && m.missing));
+  await handleWebviewMessage({ type: "userPrompt", prompt: "continue" }, deps);
+  assert.ok(deps.messages.some((m: any) => m.type === "commandNotice" && m.text.includes("/worktree")));
+  assert.ok(!deps.messages.some((m: any) => m.type === "loading"));
+  assert.ok(deps.messages.some((m: any) => m.type === "sessionStatus" && m.status === "idle" && m.missing));
+});
+
+test("a branch deletion error still refreshes the picker and working directory", async () => {
+  const deps = createDeps({ sessions: [{ id: "linked", status: "idle", worktreePath: "/linked" }] });
+  const remove = deps.sessionManager.deleteWorktree;
+  deps.sessionManager.deleteWorktree = async (path, token) => {
+    await remove(path, token);
+    throw new Error("Branch still exists");
+  };
+  await handleWebviewMessage(
+    { type: "worktreeAction", path: "/linked", action: "delete", token: deleteConfirmation },
+    deps
+  );
+  assert.ok(deps.messages.some((m: any) => m.type === "workingDirectory" && m.path === "/source"));
+  assert.ok(deps.messages.some((m: any) => m.type === "openWorktreePicker" && m.worktrees.length === 1));
+  assert.ok(deps.messages.some((m: any) => m.type === "worktreeError" && m.message === "Branch still exists"));
 });
 
 test("init and continue submit through the normal prompt pipeline with plan mode and permissions", async () => {

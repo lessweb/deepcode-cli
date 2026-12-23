@@ -5,6 +5,9 @@ import { truncate } from "../components/MessageView/utils";
 
 type Props = {
   sessions: SessionEntry[];
+  activeSessionId?: string | null;
+  worktreePath?: string;
+  isMissing?: (session: SessionEntry) => boolean;
   onSelect: (sessionId: string) => void;
   onCancel: () => void;
   onDelete?: (sessionId: string) => void;
@@ -39,7 +42,16 @@ export function filterSessions(sessions: SessionEntry[], query: string): Session
   });
 }
 
-export function SessionList({ sessions, onSelect, onCancel, onDelete, onRename }: Props): React.ReactElement {
+export function SessionList({
+  sessions,
+  activeSessionId,
+  worktreePath,
+  isMissing,
+  onSelect,
+  onCancel,
+  onDelete,
+  onRename,
+}: Props): React.ReactElement {
   const [index, setIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<string | null>(null);
@@ -254,6 +266,11 @@ export function SessionList({ sessions, onSelect, onCancel, onDelete, onRename }
   if (sessions.length === 0) {
     return (
       <Box flexDirection="column">
+        {worktreePath && (
+          <Text dimColor wrap="truncate-start">
+            {worktreePath}
+          </Text>
+        )}
         <Text color="yellow">No previous sessions found.</Text>
         <Text dimColor>Press Esc to go back.</Text>
       </Box>
@@ -281,6 +298,12 @@ export function SessionList({ sessions, onSelect, onCancel, onDelete, onRename }
               ({sessions.length} total
               {hasActiveSearch ? `, ${filteredSessions.length} matched` : ""})
             </Text>
+            {worktreePath && (
+              <Text dimColor wrap="truncate-start">
+                {" "}
+                {worktreePath}
+              </Text>
+            )}
           </Box>
           {/* Search bar */}
           <Box marginTop={hasActiveSearch || searchQuery ? 0 : 0}>
@@ -326,15 +349,25 @@ export function SessionList({ sessions, onSelect, onCancel, onDelete, onRename }
                           {renameValue.slice(renameCursor)}
                         </Text>
                       ) : (
-                        <Text {...(isSelected ? { bold: true } : {})} color={isSelected ? "#229ac3" : undefined}>
+                        <Text
+                          wrap="truncate-end"
+                          {...(isSelected ? { bold: true } : {})}
+                          color={isSelected ? "#229ac3" : undefined}
+                        >
                           {formatSessionTitle(session.summary || "Untitled")}
                         </Text>
                       )}
-                      {isConfirming ? (
-                        <Text color="yellow"> [Delete? Enter=yes, Esc=no]</Text>
-                      ) : isRenaming ? null : (
-                        <Text dimColor> ({formatSessionStatus(session.status)})</Text>
-                      )}
+                      <Box flexShrink={0}>
+                        {isConfirming ? (
+                          <Text color="yellow"> [Delete? Enter=yes, Esc=no]</Text>
+                        ) : isRenaming ? null : (
+                          <Text dimColor>
+                            {" "}
+                            ({formatSessionStatus(session.status)}){isMissing?.(session) ? " (missing worktree)" : ""}
+                            {session.id === activeSessionId ? " ← current" : ""}
+                          </Text>
+                        )}
+                      </Box>
                     </Box>
                     <Box width="100%">
                       <Text dimColor>

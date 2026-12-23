@@ -2,7 +2,7 @@ import { render } from "ink";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { setShellIfWindows, getProjectCode, resolveCurrentSettings } from "@vegamo/deepcode-core";
+import { setShellIfWindows, getProjectCode, getSourceRoot, resolveCurrentSettings } from "@vegamo/deepcode-core";
 import { checkForNpmUpdate, promptForPendingUpdate } from "./common/update-check";
 import { AppContainer } from "./ui";
 import type { ParsedCliArgs } from "./cli-args";
@@ -34,10 +34,11 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
   let initialPrompt = parsed.prompt;
   let resumeSessionId = parsed.resume;
   let forkSessionId = parsed.fork;
+  const projectIndexPath = () =>
+    join(homedir(), ".deepcode", "projects", getProjectCode(getSourceRoot(projectRoot)), "sessions-index.json");
   // Resolve --last to the most recent session ID for the current project
   if (parsed.last) {
-    const projectCode = getProjectCode(projectRoot);
-    const indexPath = join(homedir(), ".deepcode", "projects", projectCode, "sessions-index.json");
+    const indexPath = projectIndexPath();
     try {
       const index = JSON.parse(readFileSync(indexPath, "utf-8"));
       const entries: { id: string; updateTime: string }[] = Array.isArray(index?.entries) ? index.entries : [];
@@ -54,8 +55,7 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
   }
 
   if (forkSessionId === true) {
-    const projectCode = getProjectCode(projectRoot);
-    const indexPath = join(homedir(), ".deepcode", "projects", projectCode, "sessions-index.json");
+    const indexPath = projectIndexPath();
     try {
       const index = JSON.parse(readFileSync(indexPath, "utf-8"));
       const entries: { id: string; updateTime: string }[] = Array.isArray(index?.entries) ? index.entries : [];
@@ -91,8 +91,7 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
 
   // Validate --resume <sessionId> before entering TUI
   if (typeof resumeSessionId === "string") {
-    const projectCode = getProjectCode(projectRoot);
-    const indexPath = join(homedir(), ".deepcode", "projects", projectCode, "sessions-index.json");
+    const indexPath = projectIndexPath();
     try {
       const index = JSON.parse(readFileSync(indexPath, "utf-8"));
       const found =
@@ -108,8 +107,7 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
   }
 
   if (typeof forkSessionId === "string") {
-    const projectCode = getProjectCode(projectRoot);
-    const indexPath = join(homedir(), ".deepcode", "projects", projectCode, "sessions-index.json");
+    const indexPath = projectIndexPath();
     try {
       const index = JSON.parse(readFileSync(indexPath, "utf-8"));
       const found = Array.isArray(index?.entries) && index.entries.some((e: { id: string }) => e.id === forkSessionId);
@@ -128,9 +126,9 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
     process.exit(0);
   }
 
-  const restartRef: { current: (() => void) | null } = { current: null };
+  const restartRef: { current: ((root: string) => void) | null } = { current: null };
 
-  function startApp(): void {
+  function startApp(root = projectRoot): void {
     let restarting = false;
     const appInitialPrompt = initialPrompt;
     initialPrompt = undefined;
@@ -142,13 +140,13 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
     const imageInput = createImageInput(process.stdin, images);
     const inkInstance = render(
       <AppContainer
-        projectRoot={projectRoot}
+        projectRoot={root}
         settingsFile={settingsFile}
         version={packageInfo?.version ?? CLI_VERSION}
         initialPrompt={appInitialPrompt}
         resumeSessionId={appResumeSessionId}
         forkSessionId={typeof appForkSessionId === "string" ? appForkSessionId : undefined}
-        onRestart={() => restartRef.current?.()}
+        onRestart={(dir) => restartRef.current?.(dir)}
       />,
       {
         exitOnCtrlC: false,
@@ -159,13 +157,13 @@ export async function runCliApp(parsed: ParsedCliArgs, packageInfo: PackageJson)
     );
     imageInput.query();
 
-    restartRef.current = () => {
+    restartRef.current = (dir) => {
       restarting = true;
       images.stdout.write("\u001B[2J\u001B[3J\u001B[H\n");
       inkInstance.unmount();
       imageInput.dispose();
       images.dispose();
-      startApp();
+      startApp(dir);
     };
 
     inkInstance.waitUntilExit().then(() => {

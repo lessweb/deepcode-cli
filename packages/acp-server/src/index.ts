@@ -13,7 +13,7 @@ import {
   type McpServer,
   type SessionInfo,
 } from "@agentclientprotocol/sdk";
-import { getProjectCode, isValidSessionId, type SessionsIndex } from "@vegamo/deepcode-core";
+import { getProjectCode, getSourceRoot, isValidSessionId, type SessionsIndex } from "@vegamo/deepcode-core";
 import { Configuration, requireAuth } from "./config";
 import { Session } from "./session";
 import { labels } from "./labels";
@@ -31,20 +31,25 @@ function directory(cwd: string) {
   return path.resolve(cwd);
 }
 
-function history(cwd?: string): SessionInfo[] {
+function history(cwd?: string) {
   const projects = path.join(homedir(), ".deepcode", "projects");
   if (!fs.existsSync(projects)) return [];
-  const result: SessionInfo[] = [];
-  for (const project of cwd ? [getProjectCode(cwd)] : fs.readdirSync(projects)) {
+  const result: { info: SessionInfo; source: string }[] = [];
+  const source = cwd && getSourceRoot(cwd);
+  for (const project of source ? [getProjectCode(source)] : fs.readdirSync(projects)) {
     try {
       const data: SessionsIndex = JSON.parse(
         fs.readFileSync(path.join(projects, project, "sessions-index.json"), "utf8")
       );
       const root = data.originalPath;
-      if (!root || !path.isAbsolute(root) || getProjectCode(root) !== project || (cwd && root !== cwd)) continue;
+      if (!root || !path.isAbsolute(root) || getProjectCode(root) !== project || (source && root !== source)) continue;
       for (const entry of data.entries) {
-        if (isValidSessionId(entry.id))
-          result.push({ sessionId: entry.id, cwd: root, title: entry.summary, updatedAt: entry.updateTime });
+        const directory = entry.workingDirectory ?? entry.worktreePath ?? root;
+        if (isValidSessionId(entry.id) && (!cwd || directory === cwd))
+          result.push({
+            source: root,
+            info: { sessionId: entry.id, cwd: directory, title: entry.summary, updatedAt: entry.updateTime },
+          });
       }
     } catch {
       /* A missing or corrupt index must not hide other projects. */
@@ -90,7 +95,7 @@ export function createServer(options: AcpOptions) {
     const config = new Configuration(cwd, file, params.mcpServers ?? []);
     let id = action === "new" ? crypto.randomUUID() : (params.sessionId ?? "");
     if (action !== "new") {
-      if (!isValidSessionId(id) || !history(cwd).some((row) => row.sessionId === id))
+      if (!isValidSessionId(id) || !history(cwd).some(({ info }) => info.sessionId === id))
         throw RequestError.invalidParams(undefined, "Unknown session");
       if (sessions.get(id)?.busy) throw RequestError.invalidRequest(undefined, "Session busy");
       if (action === "fork") {
@@ -154,9 +159,9 @@ export function createServer(options: AcpOptions) {
     .onRequest(api.fork, ({ params, client }) => open(client, params, "fork"))
     .onRequest(api.list, ({ params }) => {
       const cwd = params.cwd == null ? undefined : directory(params.cwd);
-      const rows = history(cwd).sort(
-        (a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.sessionId.localeCompare(b.sessionId)
-      );
+      const rows = history(cwd)
+        .map((row) => row.info)
+        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.sessionId.localeCompare(b.sessionId));
       const start = params.cursor == null ? 0 : rows.findIndex((row) => row.sessionId === params.cursor) + 1;
       if (params.cursor != null && !start) throw RequestError.invalidParams();
       const page = rows.slice(start, start + 50);
@@ -170,9 +175,9 @@ export function createServer(options: AcpOptions) {
         await close(id);
         session.manager.deleteSession(id);
       } else {
-        const info = history().find((item) => item.sessionId === id);
-        if (!info) throw RequestError.invalidParams();
-        const temp = new Session(id, new Configuration(info.cwd, file, []), client, caps);
+        const record = history().find(({ info }) => info.sessionId === id);
+        if (!record) throw RequestError.invalidParams();
+        const temp = new Session(id, new Configuration(record.source, file, []), client, caps);
         try {
           temp.manager.deleteSession(id);
         } finally {

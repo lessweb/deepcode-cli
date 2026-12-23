@@ -13,7 +13,7 @@ const AppContainer: React.FC<{
   initialPrompt: string | undefined;
   resumeSessionId: string | true | undefined;
   forkSessionId: string | undefined;
-  onRestart: () => void;
+  onRestart: (root: string) => void;
 }> = ({ version, projectRoot, settingsFile, initialPrompt, resumeSessionId, forkSessionId, onRestart }) => {
   const { stdout } = useStdout();
   const [setup, setSetup] = useState(() => {

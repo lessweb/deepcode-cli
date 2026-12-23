@@ -92,7 +92,7 @@ export type PromptSubmission = PermissionReply & {
   planMode?: boolean;
   isAnswers?: boolean;
   savedDraft?: PromptDraft;
-  command?: "new" | "resume" | "fork" | "continue" | "compact" | "copy" | "undo" | "mcp" | "exit";
+  command?: "new" | "resume" | "worktree" | "fork" | "continue" | "compact" | "copy" | "undo" | "mcp" | "exit";
 };
 
 export type PromptDraft = {
@@ -954,8 +954,8 @@ export const PromptInput = React.memo(function PromptInput({
       resetPromptInput();
       return;
     }
-    if (item.kind === "resume") {
-      onSubmit({ text: "", imageUrls: [], command: "resume" });
+    if (item.kind === "resume" || item.kind === "worktree") {
+      onSubmit({ text: "", imageUrls: [], command: item.kind });
       resetPromptInput();
       return;
     }

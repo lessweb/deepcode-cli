@@ -75,11 +75,13 @@ export async function runExecMode(
 
   deps.signalTarget.on("SIGINT", handleSigint);
   try {
-    const settings = deps.resolveSettings(options.projectRoot, options.settingsFile);
+    const targetId = options.resumeSessionId ?? options.forkSessionId;
     manager = deps.createSessionManager({
       projectRoot: options.projectRoot,
       createOpenAIClient: createOpenAIClientFactory(options.projectRoot, options.settingsFile),
       getResolvedSettings: () => deps.resolveSettings(options.projectRoot, options.settingsFile),
+      getResolvedSettingsForRoot: (root) => deps.resolveSettings(root, options.settingsFile),
+      createOpenAIClientForRoot: (root) => createOpenAIClientFactory(root, options.settingsFile),
       renderMarkdown: (text) => text,
       nonInteractive: true,
       onAssistantMessage: (message, shouldConnect) => {
@@ -88,6 +90,12 @@ export async function runExecMode(
       },
     });
 
+    const target = targetId ? manager.getSession(targetId) : undefined;
+    const settings = deps.resolveSettings(
+      target?.workingDirectory ?? target?.worktreePath ?? options.projectRoot,
+      options.settingsFile
+    );
+    if (target && targetId) manager.setActiveSessionId(targetId);
     await manager.initMcpServers(settings.mcpServers);
     if (interrupted) {
       return 130;
@@ -113,8 +121,6 @@ export async function runExecMode(
 
     if (options.forkSessionId) {
       manager.setActiveSessionId(manager.forkSession(options.forkSessionId));
-    } else if (options.resumeSessionId) {
-      manager.setActiveSessionId(options.resumeSessionId);
     }
 
     await manager.handleUserPrompt({ text: prompt }, { sessionId: options.sessionId });

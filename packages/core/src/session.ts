@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Worktrees, containsDirectory, type WorktreeEntry } from "./worktrees";
 import { SessionRuntime, type PromptContent, type QueuedMessage, type QueuePausedReason } from "./prompt-queue";
 import { appendHistoryEntry, type ResolvedHistorySettings } from "./common/message-history";
 import * as fs from "fs";
@@ -29,7 +31,6 @@ import {
   getRuntimeContext,
   getSystemPrompt,
   getTools,
-  type ToolDefinition,
 } from "./prompt";
 import {
   ToolExecutor,
@@ -313,6 +314,8 @@ export type BashTimeoutAdjustment = {
 };
 
 export type SessionEntry = {
+  worktreePath?: string;
+  workingDirectory?: string;
   id: string;
   summary: string | null;
   assistantReply: string | null;
@@ -419,6 +422,8 @@ export type SkillInfo = {
 export type SessionManagerOptions = {
   projectRoot: string;
   createOpenAIClient: CreateOpenAIClient;
+  createOpenAIClientForRoot?: (root: string) => CreateOpenAIClient;
+  getResolvedSettingsForRoot?: (root: string) => ReturnType<SessionManagerOptions["getResolvedSettings"]>;
   getResolvedSettings: () => {
     model: string;
     multimodal?: MultimodalMode;
@@ -474,29 +479,52 @@ export type LlmRetryEvent = {
   delayMs: number;
 };
 
+type DirectoryServices = {
+  client: CreateOpenAIClient;
+  executor: ToolExecutor;
+  mcp: McpManager;
+  initializing?: Promise<void>;
+};
+
 export class SessionManager {
-  private readonly projectRoot: string;
+  private readonly worktrees: Worktrees;
+  private workingDirectory: string;
+  // Concurrent turns must retain their original directory when the picker changes focus.
+  private readonly executionRoot = new AsyncLocalStorage<string>();
+  private readonly services = new Map<string, DirectoryServices>();
+  private readonly bindings = new Map<string, string>();
+  private readonly removing = new Set<string>();
+  private readonly clientForRoot: (root: string) => CreateOpenAIClient;
   private readonly createOpenAIClient: CreateOpenAIClient;
-  private readonly getResolvedSettings: () => {
-    model: string;
-    multimodal?: MultimodalMode;
-    filesApiEnabled?: boolean;
-    filesApiTimeoutMs?: number;
-    fileExpiresAfterSeconds?: number;
-    fileRefreshMarginSeconds?: number;
-    fileQuotaCleanupBatch?: number;
-    maxRequestFilesBytes?: number;
-    contextWindow?: number;
-    autoCompactWindow?: number;
-    retainRatio?: number;
-    retainTokens?: number;
-    webSearchTool?: string;
-    mcpServers?: Record<string, McpServerConfig>;
-    permissions?: Required<PermissionSettings>;
-    enabledSkills?: Record<string, boolean>;
-    history?: ResolvedHistorySettings;
-    experimental?: ResolvedExperimentalSettings;
-  };
+  private readonly getResolvedSettings: SessionManagerOptions["getResolvedSettings"];
+  private mcpStarted = false;
+
+  private get projectRoot() {
+    return this.executionRoot.getStore() ?? this.workingDirectory;
+  }
+
+  private directoryServices(root = this.projectRoot): DirectoryServices {
+    let services = this.services.get(root);
+    if (!services) {
+      const client = this.clientForRoot(root);
+      const mcp = new McpManager(root);
+      mcp.setOnStatusChanged(() => this.onMcpStatusChanged?.());
+      services = { client, mcp, executor: new ToolExecutor(root, client, mcp, this.loadSharp) };
+      this.services.set(root, services);
+    }
+    return services;
+  }
+
+  private get toolExecutor() {
+    return this.directoryServices().executor;
+  }
+  private get mcpManager() {
+    return this.directoryServices().mcp;
+  }
+  private get mcpToolDefinitions() {
+    return this.mcpManager.getMcpToolDefinitions();
+  }
+
   private readonly onAssistantMessage: (message: SessionMessage, shouldConnect: boolean) => void;
   private readonly onUserMessage?: (message: SessionMessage) => void;
   private readonly onSessionEntryUpdated?: (entry: SessionEntry) => void;
@@ -514,21 +542,27 @@ export class SessionManager {
   private readonly sessionPermissionAllows = new Map<string, Set<PermissionScope>>();
   private readonly processTimeoutControls = new Map<string, ProcessTimeoutControl>();
   private readonly liveProcessKeys = new Set<string>();
-  private readonly toolExecutor: ToolExecutor;
   private readonly loadSharp?: SharpLoader;
   private readonly writeFile?: ToolExecutionHooks["writeFile"];
-  private readonly mcpManager: McpManager;
-  private mcpToolDefinitions: ToolDefinition[] = [];
   private readonly messageConverter: OpenAIMessageConverter;
   private readonly deepSeekFiles = new DeepSeekFileStore();
 
   constructor(options: SessionManagerOptions) {
-    this.projectRoot = options.projectRoot;
-    this.mcpManager = new McpManager(options.projectRoot);
+    this.worktrees = new Worktrees(options.projectRoot);
+    this.workingDirectory = this.worktrees.initialDirectory;
     this.onAssistantDelta = options.onAssistantDelta;
     this.onToolStart = options.onToolStart;
-    this.createOpenAIClient = options.createOpenAIClient;
-    this.getResolvedSettings = options.getResolvedSettings;
+    this.clientForRoot = (root) =>
+      root === options.projectRoot
+        ? options.createOpenAIClient
+        : (options.createOpenAIClientForRoot?.(root) ?? options.createOpenAIClient);
+    this.createOpenAIClient = () => this.directoryServices().client();
+    this.createOpenAIClient.prepare = async (signal) => {
+      await this.directoryServices().client.prepare?.(signal);
+    };
+
+    this.getResolvedSettings = () =>
+      options.getResolvedSettingsForRoot?.(this.projectRoot) ?? options.getResolvedSettings();
     this.onAssistantMessage = options.onAssistantMessage;
     this.onUserMessage = options.onUserMessage;
     this.onSessionEntryUpdated = options.onSessionEntryUpdated;
@@ -539,7 +573,6 @@ export class SessionManager {
     this.nonInteractive = options.nonInteractive === true;
     this.loadSharp = options.loadSharp;
     this.writeFile = options.writeFile;
-    this.toolExecutor = new ToolExecutor(this.projectRoot, this.createOpenAIClient, this.mcpManager, options.loadSharp);
     this.mcpManager.prepare(this.getResolvedSettings().mcpServers);
     this.messageConverter = new OpenAIMessageConverter({
       renderInitPrompt: () => this.renderInitCommandPrompt(),
@@ -560,24 +593,26 @@ export class SessionManager {
   }
 
   async initMcpServers(servers?: Record<string, McpServerConfig>): Promise<void> {
-    this.mcpManager.setOnToolsListChanged(() => {
-      this.mcpToolDefinitions = this.mcpManager.getMcpToolDefinitions();
-    });
-    // 设置状态变更回调，通知 UI 更新
-    this.mcpManager.setOnStatusChanged(() => {
-      this.onMcpStatusChanged?.();
-    });
-    await this.mcpManager.initialize(servers);
-    this.mcpToolDefinitions = this.mcpManager.getMcpToolDefinitions();
+    this.mcpStarted = true;
+    this.assertAvailable(this.workingDirectory);
+    const services = this.directoryServices(this.workingDirectory);
+    await (services.initializing ??= services.mcp.initialize(servers));
+  }
+
+  private initializeDirectory(root: string) {
+    if (!this.mcpStarted || this.disposed || !fs.existsSync(root)) return;
+    const services = this.directoryServices(root);
+    return (services.initializing ??= this.executionRoot.run(root, () =>
+      services.mcp.initialize(this.getResolvedSettings().mcpServers)
+    ));
   }
 
   getMcpStatus() {
-    return this.mcpManager.getStatus();
+    return this.directoryServices(this.workingDirectory).mcp.getStatus();
   }
 
   async reconnectMcpServer(name: string, config?: McpServerConfig): Promise<void> {
-    await this.mcpManager.reconnect(name, config);
-    this.mcpToolDefinitions = this.mcpManager.getMcpToolDefinitions();
+    await this.directoryServices(this.workingDirectory).mcp.reconnect(name, config);
   }
 
   dispose(): void {
@@ -590,7 +625,8 @@ export class SessionManager {
     this.killLiveProcesses();
     this.sessionPermissionAllows.clear();
     this.processTimeoutControls.clear();
-    this.mcpManager.disconnect();
+    for (const services of this.services.values()) services.mcp.disconnect();
+    this.services.clear();
     this.requestUsageAnchors.clear();
   }
 
@@ -1548,13 +1584,106 @@ ${agentInstructions}
     };
   }
 
+  getSourceRoot(): string {
+    return this.worktrees.source;
+  }
+
+  getWorkingDirectory(sessionId?: string): string {
+    if (!sessionId || sessionId === this.activeSessionId) return this.workingDirectory;
+    const bound = this.bindings.get(sessionId);
+    if (bound) return bound;
+    const session = this.getSession(sessionId);
+    return (
+      session?.workingDirectory ?? session?.worktreePath ?? (session ? this.getSourceRoot() : this.workingDirectory)
+    );
+  }
+
+  isWorktreeMissing(session: string | SessionEntry): boolean {
+    const root =
+      typeof session === "string"
+        ? this.getWorkingDirectory(session)
+        : (session.workingDirectory ?? session.worktreePath ?? this.getSourceRoot());
+    return !fs.existsSync(root);
+  }
+
+  private assertAvailable(root: string) {
+    if (!fs.existsSync(root) || [...this.removing].some((dir) => containsDirectory(dir, root)))
+      throw new Error("This worktree is unavailable.");
+  }
+
+  listWorktrees(): Promise<WorktreeEntry[]> {
+    return this.worktrees.list(this.workingDirectory);
+  }
+
+  async startWorktreeSession(root?: string): Promise<void> {
+    if (root === undefined) this.assertAvailable(this.workingDirectory);
+    const target =
+      root === undefined ? await this.worktrees.add(this.workingDirectory) : await this.worktrees.select(root);
+    this.assertAvailable(target);
+    await this.initializeDirectory(target);
+    this.workingDirectory = target;
+    this.setActiveSessionId(null);
+  }
+
+  prepareWorktreeDelete(root: string) {
+    return this.worktrees.prepareDelete(root);
+  }
+
+  async deleteWorktree(root: string, token: string): Promise<void> {
+    if (this.removing.has(root)) throw new Error("Worktree deletion is already in progress.");
+    this.removing.add(root);
+    try {
+      await this.worktrees.remove(
+        root,
+        token,
+        async () => {
+          const pending = [];
+          for (const [id, dir] of this.bindings) {
+            if (!containsDirectory(root, dir)) continue;
+            const runtime = this.runtimes.get(id);
+            runtime?.interrupt();
+            this.titleControllers.get(id)?.abort();
+            if (runtime?.task) pending.push(runtime.task);
+            for (const key of this.liveProcessKeys) {
+              const pid = this.getProcessIdFromControlKey(key);
+              if (key.startsWith(id + ":") && pid !== null) this.killTrackedProcess(key, pid);
+            }
+          }
+          await Promise.allSettled(pending);
+          for (const [dir, services] of this.services) {
+            if (containsDirectory(root, dir)) {
+              services.mcp.disconnect();
+              this.services.delete(dir);
+            }
+          }
+        },
+        () => {
+          if (containsDirectory(root, this.workingDirectory)) {
+            this.workingDirectory = this.getSourceRoot();
+            this.setActiveSessionId(null);
+          }
+        }
+      );
+    } finally {
+      this.removing.delete(root);
+    }
+  }
+
   getActiveSessionId(): string | null {
     return this.activeSessionId;
   }
 
   setActiveSessionId(sessionId: string | null): void {
+    if (sessionId) {
+      this.workingDirectory = this.getWorkingDirectory(sessionId);
+      this.bindings.set(sessionId, this.workingDirectory);
+    } else if (!fs.existsSync(this.workingDirectory)) this.workingDirectory = this.getSourceRoot();
     this.activeSessionId = sessionId;
-    if (sessionId) this.ensureSessionRunning(sessionId);
+    if (!this.removing.has(this.workingDirectory))
+      void this.initializeDirectory(this.workingDirectory)?.catch(() => {
+        // An explicit initialization or the next turn reports connection errors.
+      });
+    if (sessionId && !this.isWorktreeMissing(sessionId)) this.ensureSessionRunning(sessionId);
     this.notifyRuntimeChanged();
   }
 
@@ -1610,6 +1739,7 @@ ${agentInstructions}
   }
 
   enqueuePrompt(sessionId: string, content: PromptContent): QueuedMessage {
+    this.assertAvailable(this.getWorkingDirectory(sessionId));
     if (this.disposed || (!this.getSession(sessionId) && !this.runtimes.get(sessionId)?.initialize))
       throw new Error("Session is not available.");
     const reason = this.getQueuePausedReason(sessionId);
@@ -1772,6 +1902,8 @@ ${agentInstructions}
     const sessionId = requestedSessionId?.toLowerCase() ?? crypto.randomUUID();
     if (!isValidSessionId(sessionId)) throw new Error(`Invalid session ID: "${sessionId}". Must be a valid UUID.`);
     if (requestedSessionId !== undefined) assertSessionIdAvailable(sessionId);
+    this.assertAvailable(this.workingDirectory);
+    this.bindings.set(sessionId, this.workingDirectory);
     this.activeSessionId = sessionId;
     const runtime = this.getRuntime(sessionId);
     runtime.initialize = (signal) => {
@@ -1785,6 +1917,13 @@ ${agentInstructions}
     return sessionId;
   }
 
+  private directoryBinding() {
+    const root = this.projectRoot;
+    // Only a launch from a subdirectory needs a separate execution path.
+    const checkout = this.worktrees.checkoutFor(root);
+    return checkout === root ? { worktreePath: root } : { worktreePath: checkout, workingDirectory: root };
+  }
+
   private async initializeSession(
     sessionId: string,
     userPrompt: UserPromptContent,
@@ -1796,6 +1935,7 @@ ${agentInstructions}
     const now = new Date().toISOString();
     const entry: SessionEntry = {
       id: sessionId,
+      ...this.directoryBinding(),
       usingPlus: this.createOpenAIClient().usingPlus === true,
       summary: originalSummary,
       assistantReply: null,
@@ -1845,6 +1985,10 @@ ${agentInstructions}
     controller?.signal.throwIfAborted();
     if (userPrompt.permissions?.length)
       assertCurrentPermissionReplies(this.listSessionMessages(sessionId), userPrompt.permissions);
+    const directory = this.getWorkingDirectory(sessionId);
+    this.assertAvailable(directory);
+    this.workingDirectory = directory;
+    this.bindings.set(sessionId, this.workingDirectory);
     this.activeSessionId = sessionId;
     if (!hasUserPermissionReplies(userPrompt) && !userPrompt.isAnswers && !this.isContinuePrompt(userPrompt)) {
       const abort = () => this.interruptSession(sessionId);
@@ -1918,6 +2062,13 @@ ${agentInstructions}
     controller?: AbortController,
     permissionPrompt?: UserPromptContent
   ): Promise<void> {
+    const root = this.getWorkingDirectory(sessionId);
+    this.assertAvailable(root);
+    this.bindings.set(sessionId, root);
+    return this.executionRoot.run(root, () => this.runTurn(sessionId, controller, permissionPrompt));
+  }
+
+  private runTurn(sessionId: string, controller?: AbortController, permissionPrompt?: UserPromptContent) {
     const runtime = this.getRuntime(sessionId);
     const needsInput = !permissionPrompt && Boolean(runtime.initialize || runtime.queue.executable().length);
     return runtime.run(async (controller) => {
@@ -1926,6 +2077,7 @@ ${agentInstructions}
           runtime.preparingPrompt = runtime.queue.executable()[0];
           this.notifyRuntimeChanged();
         }
+        await this.initializeDirectory(this.projectRoot);
         await this.createOpenAIClient.prepare?.(controller.signal);
         controller.signal.throwIfAborted();
         await runtime.initialize?.(controller.signal);
@@ -2397,6 +2549,13 @@ ${agentInstructions}
   }
 
   async compactSession(sessionId: string, signal?: AbortSignal): Promise<boolean> {
+    const root = this.getWorkingDirectory(sessionId);
+    this.assertAvailable(root);
+    this.bindings.set(sessionId, root);
+    return this.executionRoot.run(root, () => this.compactInDirectory(sessionId, signal));
+  }
+
+  private async compactInDirectory(sessionId: string, signal?: AbortSignal): Promise<boolean> {
     signal?.throwIfAborted();
     if (this.compactingSessions.has(sessionId)) throw new Error("This session is already being compacted.");
     if (this.isSessionRunning(sessionId)) throw new Error("This session is already running.");
@@ -2841,6 +3000,7 @@ ${agentInstructions}
       throw new Error(`No saved session found with ID "${sourceSessionId}".`);
     }
 
+    this.assertAvailable(this.getWorkingDirectory(sourceSessionId));
     const sourceMessages = this.listSessionMessages(sourceSessionId);
     const sourceMessage = sourceMessages.at(-1);
     if (!sourceMessage || typeof sourceMessage.id !== "string" || !sourceMessage.id) {
@@ -2851,6 +3011,8 @@ ${agentInstructions}
     const now = new Date().toISOString();
     const entry: SessionEntry = {
       id: sessionId,
+      worktreePath: source.worktreePath ?? this.getSourceRoot(),
+      workingDirectory: source.workingDirectory,
       summary: source.summary,
       assistantReply: source.assistantReply,
       assistantThinking: source.assistantThinking,
@@ -2878,7 +3040,7 @@ ${agentInstructions}
       sessionId,
     }));
     this.saveSessionMessages(sessionId, forkedMessages);
-    this.getFileHistory().forkSession(sourceSessionId, sessionId);
+    this.getFileHistory(sourceSessionId).forkSession(sourceSessionId, sessionId);
 
     this.insertSession(entry);
     return sessionId;
@@ -3158,6 +3320,7 @@ ${agentInstructions}
   }
 
   restoreSessionCode(sessionId: string, messageId: string): void {
+    this.assertAvailable(this.getWorkingDirectory(sessionId));
     const message = this.listSessionMessages(sessionId).find((item) => item.id === messageId);
     if (!message) {
       throw new Error("Selected message was not found in this session.");
@@ -3196,14 +3359,14 @@ ${agentInstructions}
     projectDir: string;
     sessionsIndexPath: string;
   } {
-    const projectCode = getProjectCode(this.projectRoot);
+    const projectCode = getProjectCode(this.getSourceRoot());
     const projectDir = path.join(os.homedir(), ".deepcode", "projects", projectCode);
     const sessionsIndexPath = path.join(projectDir, "sessions-index.json");
     return { projectCode, projectDir, sessionsIndexPath };
   }
 
-  private getFileHistory(): GitFileHistory {
-    return new GitFileHistory(this.projectRoot, this.getFileHistoryGitDir());
+  private getFileHistory(sessionId: string): GitFileHistory {
+    return new GitFileHistory(this.getWorkingDirectory(sessionId), this.getFileHistoryGitDir());
   }
 
   private getFileHistoryGitDir(): string {
@@ -3212,19 +3375,19 @@ ${agentInstructions}
   }
 
   private ensureFileHistorySession(sessionId: string): string | undefined {
-    return this.getFileHistory().ensureSession(sessionId);
+    return this.getFileHistory(sessionId).ensureSession(sessionId);
   }
 
   private getCurrentCheckpointHash(sessionId: string): string | undefined {
-    return this.getFileHistory().getCurrentCheckpointHash(sessionId);
+    return this.getFileHistory(sessionId).getCurrentCheckpointHash(sessionId);
   }
 
   private recordUserPromptCheckpoint(sessionId: string): FileHistoryCheckpointResult {
-    return this.getFileHistory().recordTrackedFilesCheckpoint(sessionId, "User prompt checkpoint");
+    return this.getFileHistory(sessionId).recordTrackedFilesCheckpoint(sessionId, "User prompt checkpoint");
   }
 
   private prepareFileMutationCheckpoint(sessionId: string, filePath: string): void {
-    const fileHistory = this.getFileHistory();
+    const fileHistory = this.getFileHistory(sessionId);
     const previousHash = fileHistory.ensureSession(sessionId);
     if (!previousHash) {
       return;
@@ -3237,7 +3400,7 @@ ${agentInstructions}
   }
 
   private recordFileMutationCheckpoint(sessionId: string, filePath: string): void {
-    const fileHistory = this.getFileHistory();
+    const fileHistory = this.getFileHistory(sessionId);
     fileHistory.ensureSession(sessionId);
     fileHistory.recordCheckpoint(sessionId, [filePath], "File mutation checkpoint");
   }
@@ -3263,11 +3426,11 @@ ${agentInstructions}
   }
 
   private canRestoreCheckpointHash(sessionId: string, checkpointHash: string): boolean {
-    return this.getFileHistory().canRestore(sessionId, checkpointHash);
+    return !this.isWorktreeMissing(sessionId) && this.getFileHistory(sessionId).canRestore(sessionId, checkpointHash);
   }
 
   private restoreCheckpointHash(sessionId: string, checkpointHash: string): void {
-    this.getFileHistory().restore(sessionId, checkpointHash);
+    this.getFileHistory(sessionId).restore(sessionId, checkpointHash);
   }
 
   private isUndoTargetMessage(message: SessionMessage): boolean {
@@ -3285,7 +3448,7 @@ ${agentInstructions}
     this.ensureProjectDir();
 
     if (!fs.existsSync(sessionsIndexPath)) {
-      return { version: 1, entries: [], originalPath: this.projectRoot };
+      return { version: 1, entries: [], originalPath: this.getSourceRoot() };
     }
 
     try {
@@ -3297,10 +3460,10 @@ ${agentInstructions}
       return {
         version: 1,
         entries,
-        originalPath: parsed.originalPath || this.projectRoot,
+        originalPath: this.getSourceRoot(),
       };
     } catch {
-      return { version: 1, entries: [], originalPath: this.projectRoot };
+      return { version: 1, entries: [], originalPath: this.getSourceRoot() };
     }
   }
 
@@ -3341,7 +3504,7 @@ ${agentInstructions}
         ...entry,
         processes: this.serializeProcesses(entry.processes),
       })),
-      originalPath: this.projectRoot,
+      originalPath: this.getSourceRoot(),
     };
     const tmp = sessionsIndexPath + "." + crypto.randomUUID() + ".tmp";
     try {
@@ -3396,6 +3559,7 @@ ${agentInstructions}
   ): void {
     this.runtimes.get(sessionId)?.dispose();
     this.runtimes.delete(sessionId);
+    this.bindings.delete(sessionId);
     const processIds = options.processIds ?? [];
     for (const pid of processIds) {
       const processControlKey = this.getProcessControlKey(sessionId, pid);
@@ -4323,6 +4487,17 @@ ${agentInstructions}
     const value = entry && typeof entry === "object" ? (entry as Record<string, unknown>) : {};
     return {
       id: typeof value.id === "string" ? value.id : crypto.randomUUID(),
+      worktreePath:
+        typeof value.worktreePath === "string" && path.isAbsolute(value.worktreePath)
+          ? value.worktreePath
+          : this.getSourceRoot(),
+      workingDirectory:
+        typeof value.workingDirectory === "string" &&
+        typeof value.worktreePath === "string" &&
+        path.isAbsolute(value.workingDirectory) &&
+        containsDirectory(value.worktreePath, value.workingDirectory)
+          ? value.workingDirectory
+          : undefined,
       summary: typeof value.summary === "string" ? value.summary : null,
       autoTitlePending: value.autoTitlePending === true,
       assistantReply: typeof value.assistantReply === "string" ? value.assistantReply : null,

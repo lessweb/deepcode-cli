@@ -10,6 +10,7 @@ export type SlashCommandKind =
   | "new"
   | "init"
   | "resume"
+  | "worktree"
   | "fork"
   | "continue"
   | "compact"
@@ -76,6 +77,12 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
     name: "resume",
     label: "/resume",
     description: "Pick a previous conversation to continue",
+  },
+  {
+    kind: "worktree",
+    name: "worktree",
+    label: "/worktree",
+    description: "Start or resume a session in a Git worktree",
   },
   {
     kind: "fork",

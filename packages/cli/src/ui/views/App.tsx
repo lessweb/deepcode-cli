@@ -9,6 +9,7 @@ import { type ReasoningSummaryMode, type ModelConfigSelection, type SettingsTarg
 import { type PromptDraft, PromptInput, type PromptSubmission } from "./PromptInput";
 import { MessageView, RawModeExitPrompt } from "../components";
 import { SessionList } from "./SessionList";
+import { WorktreeList } from "./WorktreeList";
 import { type UndoRestoreMode, type QueueUndoTarget, UndoSelector } from "./UndoSelector";
 import { StatusLine } from "../components/status-line";
 import { buildLoadingText } from "../core/loading-text";
@@ -72,7 +73,7 @@ import { writeRawMode } from "../../common/cli-config";
 import { StaticMessageHistory } from "../components/StaticMessageHistory";
 import { isSshSession } from "../../utils/ssh";
 
-type View = "chat" | "session-list" | "undo" | "mcp-status";
+type View = "chat" | "session-list" | "worktree-list" | "undo" | "mcp-status";
 
 type AppProps = {
   projectRoot: string;
@@ -81,11 +82,11 @@ type AppProps = {
   initialPrompt?: string;
   resumeSessionId?: string | true;
   forkSessionId?: string;
-  onRestart?: () => void;
+  onRestart?: (root: string) => void;
 };
 
 function App({
-  projectRoot,
+  projectRoot: initialProjectRoot,
   apiKeySetup,
   settingsFile,
   initialPrompt,
@@ -142,7 +143,9 @@ function App({
   const exitingRef = useRef(false);
   const [showWelcome, setShowWelcome] = useState(true);
   const [welcomeNonce, setWelcomeNonce] = useState(0);
-  const [resolvedSettings, setResolvedSettings] = useState(() => resolveCurrentSettings(projectRoot, settingsFile));
+  const [resolvedSettings, setResolvedSettings] = useState(() =>
+    resolveCurrentSettings(initialProjectRoot, settingsFile)
+  );
   const [nowTick, setNowTick] = useState(0);
   const [mcpStatuses, setMcpStatuses] = useState<ReturnType<typeof sessionManager.getMcpStatus>>([]);
   const [showProcessStdout, setShowProcessStdout] = useState(false);
@@ -153,15 +156,17 @@ function App({
   messagesRef.current = messages;
 
   const clientFactory = useMemo(
-    () => createOpenAIClientFactory(projectRoot, settingsFile),
-    [projectRoot, settingsFile]
+    () => createOpenAIClientFactory(initialProjectRoot, settingsFile),
+    [initialProjectRoot, settingsFile]
   );
 
   const sessionManager = useMemo(() => {
     return new SessionManager({
-      projectRoot,
+      projectRoot: initialProjectRoot,
       createOpenAIClient: clientFactory,
-      getResolvedSettings: () => resolveCurrentSettings(projectRoot, settingsFile),
+      createOpenAIClientForRoot: (root) => createOpenAIClientFactory(root, settingsFile),
+      getResolvedSettings: () => resolveCurrentSettings(initialProjectRoot, settingsFile),
+      getResolvedSettingsForRoot: (root) => resolveCurrentSettings(root, settingsFile),
       renderMarkdown: (text) => text,
       onAssistantMessage: (message: SessionMessage) => {
         if (message.role === "assistant") {
@@ -192,7 +197,9 @@ function App({
           )
         );
         if (sessionManager.getActiveSessionId() !== entry.id) return;
-        setStatusLine(buildStatusLine(entry, resolveCurrentSettings(projectRoot, settingsFile)));
+        setStatusLine(
+          buildStatusLine(entry, resolveCurrentSettings(sessionManager.getWorkingDirectory(), settingsFile))
+        );
         setRunningProcesses(entry.processes);
         setActiveStatus(entry.status);
         setActiveAskPermissions(entry.askPermissions);
@@ -226,7 +233,7 @@ function App({
         buf.set(pid, current + text.slice(0, available));
       },
     });
-  }, [projectRoot, settingsFile, clientFactory]);
+  }, [initialProjectRoot, settingsFile, clientFactory]);
 
   useEffect(
     () =>
@@ -245,6 +252,8 @@ function App({
   );
 
   const activeSessionId = sessionManager.getActiveSessionId();
+  const projectRoot = sessionManager.getWorkingDirectory();
+  const missingWorktree = Boolean(activeSessionId && sessionManager.isWorktreeMissing(activeSessionId));
   const preparingPromptId = activeSessionId ? sessionManager.getPreparingPromptId(activeSessionId) : undefined;
   const queuedTargets = useMemo<QueueUndoTarget[]>(
     () =>
@@ -416,8 +425,9 @@ function App({
   useLayoutEffect(() => {
     if (apiKeySetup) return;
     const settings = resolveCurrentSettings(projectRoot, settingsFile);
-    void sessionManager.initMcpServers(settings.mcpServers);
-  }, [apiKeySetup, projectRoot, settingsFile, sessionManager]);
+    setResolvedSettings(settings);
+    if (!missingWorktree) void sessionManager.initMcpServers(settings.mcpServers);
+  }, [apiKeySetup, projectRoot, settingsFile, sessionManager, missingWorktree]);
 
   /**
    * Dispose the session manager on unmount.
@@ -519,6 +529,10 @@ function App({
         return;
       }
       setCommandNotice(null);
+      if (missingWorktree && !["copy", "new", "resume", "worktree"].includes(submission.command ?? "")) {
+        setErrorLine("Cannot run commands in a missing worktree.");
+        return;
+      }
       if (submission.command === "copy") {
         setErrorLine(null);
         const sessionId = sessionManager.getActiveSessionId();
@@ -578,17 +592,19 @@ function App({
         return;
       }
       if (submission.command === "new") {
+        const root = missingWorktree ? sessionManager.getSourceRoot() : projectRoot;
         if (onRestart) {
-          onRestart();
+          onRestart(root);
         } else {
           await resetToWelcome();
           refreshSessionsList();
         }
         return;
       }
-      if (submission.command === "resume") {
+      if (submission.command === "resume" || submission.command === "worktree") {
+        setErrorLine(null);
         refreshSessionsList();
-        navigateToSubView("session-list");
+        navigateToSubView(submission.command === "worktree" ? "worktree-list" : "session-list");
         return;
       }
       if (submission.command === "fork") {
@@ -746,6 +762,7 @@ function App({
       sessionManager,
       pendingPermissionReply,
       handleExit,
+      missingWorktree,
       onRestart,
       refreshSkills,
       refreshSessionsList,
@@ -804,28 +821,31 @@ function App({
 
   const handlePermissionSettingsChange = useCallback(
     (target: PermissionSettingsEdit["target"], changes: PermissionSettingsChanges): string => {
+      if (missingWorktree && target === "project") return "Worktree missing. Settings unchanged.";
       const { changed } = writePermissionSettingsChanges(target, changes, projectRoot);
       setResolvedSettings(resolveCurrentSettings(projectRoot, settingsFile));
       return changed
         ? `Permissions saved (${target === "project" ? "This Project" : "All Projects"})`
         : "Permissions unchanged";
     },
-    [projectRoot, settingsFile]
+    [missingWorktree, projectRoot, settingsFile]
   );
 
   const handleReasoningSummaryChange = useCallback(
     (selection: ReasoningSummaryMode, target: SettingsTarget): string => {
+      if (missingWorktree && target === "project") return "Worktree missing. Settings unchanged.";
       const { changed } = writeReasoningSummarySelection(selection, projectRoot, target);
       setResolvedSettings(resolveCurrentSettings(projectRoot, settingsFile));
       return changed
         ? `Experimental settings saved (${target === "project" ? "This Project" : "All Projects"})`
         : "Experimental settings unchanged";
     },
-    [projectRoot, settingsFile]
+    [missingWorktree, projectRoot, settingsFile]
   );
 
   const handleModelConfigChange = useCallback(
     (selection: ModelConfigSelection, target: SettingsTarget): string => {
+      if (missingWorktree && target === "project") return "Worktree missing. Settings unchanged.";
       const current = resolveCurrentSettings(projectRoot, settingsFile);
       const { changed } = writeModelConfigSelection(selection, current, projectRoot, target);
       const next = resolveCurrentSettings(projectRoot, settingsFile);
@@ -870,7 +890,7 @@ function App({
 
       return `Model settings updated: ${formatModelConfig(current)} → ${formatModelConfig(next)}`;
     },
-    [projectRoot, settingsFile, sessionManager]
+    [missingWorktree, projectRoot, settingsFile, sessionManager]
   );
 
   const handleSubmit = useCallback(
@@ -923,11 +943,16 @@ function App({
   const handleSelectSession = useCallback(
     async (sessionId: string) => {
       setCommandNotice(null);
+      setErrorLine(null);
       sessionManager.setActiveSessionId(sessionId);
       // Replace Static and its replay resources before restoring the selected history.
       await resetStaticView(loadVisibleMessages(sessionId), { clearScreen: true });
       const session = sessionManager.getSession(sessionId);
-      setStatusLine(session ? buildStatusLine(session, resolveCurrentSettings(projectRoot, settingsFile)) : "");
+      setStatusLine(
+        session
+          ? buildStatusLine(session, resolveCurrentSettings(sessionManager.getWorkingDirectory(), settingsFile))
+          : ""
+      );
       setRunningProcesses(session?.processes ?? null);
       setActiveStatus(session?.status ?? null);
       setActiveAskPermissions(session?.askPermissions);
@@ -938,15 +963,7 @@ function App({
       }
       await refreshSkills(sessionId);
     },
-    [
-      sessionManager,
-      loadVisibleMessages,
-      resetStaticView,
-      pendingPermissionReply,
-      projectRoot,
-      settingsFile,
-      refreshSkills,
-    ]
+    [sessionManager, loadVisibleMessages, resetStaticView, pendingPermissionReply, settingsFile, refreshSkills]
   );
 
   /**
@@ -1387,6 +1404,31 @@ function App({
     return <RawModeExitPrompt onExit={(prev) => handleRawModeChange(prev)} />;
   }
 
+  const closePicker = () => setView("chat");
+  const renderSessions = (worktreePath?: string, onBack = closePicker) => (
+    <SessionList
+      sessions={
+        worktreePath
+          ? sessions.filter((entry) => (entry.worktreePath ?? sessionManager.getSourceRoot()) === worktreePath)
+          : sessions
+      }
+      activeSessionId={activeSessionId}
+      worktreePath={worktreePath?.replace(/\p{Cc}/gu, " ")}
+      isMissing={(session) => sessionManager.isWorktreeMissing(session)}
+      onSelect={(id) => void handleSelectSession(id)}
+      onCancel={onBack}
+      onDelete={(id) => void handleDeleteSession(id)}
+      onRename={(id, newName) => {
+        if (sessionManager.renameSession(id, newName)) {
+          refreshSessionsList();
+          setStatusLine(`Session renamed to "${newName}".`);
+        } else {
+          setErrorLine("Failed to rename session.");
+        }
+      }}
+    />
+  );
+
   const chatControls = (
     <Box ref={controlsRef} flexDirection="column" width={screenWidth}>
       {view === "chat" &&
@@ -1404,6 +1446,11 @@ function App({
           <Text color="red">Error: {errorLine}</Text>
         </Box>
       ) : null}
+      {missingWorktree && view === "chat" && (
+        <Text color="yellow">
+          Worktree missing. This conversation is read-only. Use /new to start in the source checkout.
+        </Text>
+      )}
       {isExiting ? (
         exitSummary ? null : (
           <Text dimColor>Exiting…</Text>
@@ -1421,20 +1468,16 @@ function App({
           screenHeight={screenHeight}
         />
       ) : view === "session-list" ? (
-        <SessionList
-          sessions={sessions}
-          onSelect={(id) => void handleSelectSession(id)}
-          onCancel={() => setView("chat")}
-          onDelete={(id) => {
-            void handleDeleteSession(id);
-          }}
-          onRename={(id, newName) => {
-            if (sessionManager.renameSession(id, newName)) {
-              refreshSessionsList();
-              setStatusLine(`Session renamed to "${newName}".`);
-            } else {
-              setErrorLine("Failed to rename session.");
-            }
+        renderSessions()
+      ) : view === "worktree-list" ? (
+        <WorktreeList
+          manager={sessionManager}
+          onCancel={closePicker}
+          onResume={renderSessions}
+          onNew={async (error) => {
+            await resetToWelcome();
+            refreshSessionsList();
+            if (error) setErrorLine(error);
           }}
         />
       ) : view === "undo" ? (
@@ -1457,13 +1500,19 @@ function App({
             void sessionManager.reconnectMcpServer(name, latest.mcpServers?.[name]);
           }}
         />
-      ) : shouldShowQuestionPrompt && pendingQuestion && !busy && !editingQueue && !externalEditorRunning ? (
+      ) : !missingWorktree &&
+        shouldShowQuestionPrompt &&
+        pendingQuestion &&
+        !busy &&
+        !editingQueue &&
+        !externalEditorRunning ? (
         <AskUserQuestionPrompt
           questions={pendingQuestion.questions}
           onSubmit={handleQuestionAnswers}
           onCancel={handleQuestionCancel}
         />
-      ) : activeStatus === "ask_permission" &&
+      ) : !missingWorktree &&
+        activeStatus === "ask_permission" &&
         activeAskPermissions &&
         activeAskPermissions.length > 0 &&
         !pendingPermissionReply &&
@@ -1477,7 +1526,7 @@ function App({
           onSubmit={handlePermissionResult}
           onCancel={handlePermissionCancel}
         />
-      ) : pendingPlanImplementation && !busy && !editingQueue && !externalEditorRunning ? (
+      ) : !missingWorktree && pendingPlanImplementation && !busy && !editingQueue && !externalEditorRunning ? (
         <PlanImplementationPrompt onSelect={handlePlanImplementationChoice} />
       ) : (
         <PromptInput

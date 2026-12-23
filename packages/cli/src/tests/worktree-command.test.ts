@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import React from "react";
+import { getProjectCode, SessionManager } from "@vegamo/deepcode-core";
+import App from "../ui/views/App";
+import { terminal } from "./terminal-helper";
+
+test("/worktree filters sessions, selects, deletes and creates checkouts", async (t) => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-picker-")));
+  const root = path.join(home, "source");
+  const linked = path.join(home, "other checkout");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  fs.mkdirSync(root);
+  git("init", "-b", "main");
+  git("-c", "user.email=test@example.org", "-c", "user.name=Test", "commit", "--allow-empty", "-m", "base");
+  git("worktree", "add", "-b", "feature/cli", linked);
+  fs.writeFileSync(path.join(linked, "untracked"), "dirty");
+  t.mock.method(os, "homedir", () => home);
+  syncBuiltinESMExports();
+  const projectDir = path.join(home, ".deepcode", "projects", getProjectCode(root));
+  fs.mkdirSync(projectDir, { recursive: true });
+  const entries = [
+    { id: "first", summary: "Original conversation", status: "completed" },
+    { id: "second", summary: "Linked conversation", status: "completed", worktreePath: linked },
+  ];
+  const index = path.join(projectDir, "sessions-index.json");
+  fs.writeFileSync(index, JSON.stringify({ version: 1, entries, originalPath: root }));
+  t.mock.method(SessionManager.prototype, "initMcpServers", async () => {});
+  t.mock.method(SessionManager.prototype, "listSkills", async () => []);
+  const submit = t.mock.method(SessionManager.prototype, "handleUserPrompt", async () => {});
+  const h = await terminal(t, React.createElement(App, { projectRoot: root, resumeSessionId: "first" }), 120);
+  // Real Git worktree operations can take several seconds when test suites run concurrently.
+  const waitForGit = (pattern: RegExp) => h.waitForFrame(pattern, 500);
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  async function open() {
+    await h.send("/worktree");
+    await h.send("\r");
+    await waitForGit(/source checkout/);
+  }
+  await open();
+  assert.match(h.frame(), /main.*← current/);
+  await h.send("\x12");
+  assert.match(h.frame(), /Original conversation.*← current/);
+  assert.doesNotMatch(h.frame(), /Linked conversation/);
+  await h.send("\x1b");
+  await h.send("\x1b[3~");
+  assert.match(h.frame(), /cannot be deleted/);
+  await h.send("feature");
+  await h.send("\x12");
+  assert.match(h.frame(), /Linked conversation/);
+  assert.doesNotMatch(h.frame(), /Original conversation/);
+  await h.send("\x1b");
+  assert.match(h.frame(), /Search: feature/);
+  await h.send("\r");
+  await waitForGit(/other checkout.*\/ commands/);
+  await h.send("/resume");
+  await h.send("\r");
+  assert.match(h.frame(), /Original conversation/);
+  assert.match(h.frame(), /Linked conversation/);
+  await h.send("\x1b[B");
+  await h.send("\r");
+  await waitForGit(/other checkout.*\/ commands/);
+  await open();
+  assert.match(h.frame(), /feature\/cli.*← current/);
+  await h.send("\x1b[6~");
+  await h.send("\x1b[3~");
+  await waitForGit(/\[Delete\? Enter=yes, Esc=no\]/);
+  assert.match(h.frame(), /Uncommitted changes/);
+  await h.send("\x1b");
+  assert.ok(fs.existsSync(linked));
+  await h.send("\x1b[3~");
+  await waitForGit(/\[Delete\? Enter=yes, Esc=no\]/);
+  await h.send("\r");
+  await waitForGit(/source.*\/ commands/);
+  assert.ok(!fs.existsSync(linked));
+  await h.send("/resume");
+  await h.send("\r");
+  assert.match(h.frame(), /Linked conversation.*missing worktree/);
+  await h.send("\x1b[B");
+  await h.send("\r");
+  await waitForGit(/Worktree missing/);
+  await h.send("blocked");
+  await h.send("\r");
+  assert.equal(submit.mock.callCount(), 0);
+  await h.send("/new");
+  await h.send("\r");
+  await waitForGit(/source.*\/ commands/);
+  await open();
+  await h.send("\x01");
+  await waitForGit(/deepcode-[0-9a-f]{8}/);
+  assert.equal(JSON.parse(fs.readFileSync(index, "utf8")).entries.length, 2);
+  assert.equal(submit.mock.callCount(), 0);
+});

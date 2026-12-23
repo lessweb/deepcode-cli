@@ -60,8 +60,14 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       breaks: true,
     });
     let preview: { sessionId?: string; content: string; html: string } | undefined;
+    const projectRoot = this.getWorkspaceRoot();
+    const createOpenAIClientForRoot = (root: string) =>
+      withPlusSubscription(
+        () => this.resolveCurrentSettings(undefined, root),
+        (connection) => this.createOpenAIClient(connection, root)
+      );
     this.sessionManager = new SessionManager({
-      projectRoot: this.getWorkspaceRoot(),
+      projectRoot,
       writeFile: createEditorFileWriter(vscode),
       loadSharp: createSharpLoader({
         workspaceRoot: this.getWorkspaceRoot(),
@@ -86,11 +92,10 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
             }
           ),
       }),
-      createOpenAIClient: withPlusSubscription(
-        () => this.resolveCurrentSettings(),
-        (connection) => this.createOpenAIClient(connection)
-      ),
-      getResolvedSettings: () => this.resolveCurrentSettings(),
+      createOpenAIClient: createOpenAIClientForRoot(projectRoot),
+      createOpenAIClientForRoot,
+      getResolvedSettings: () => this.resolveCurrentSettings(undefined, projectRoot),
+      getResolvedSettingsForRoot: (root) => this.resolveCurrentSettings(undefined, root),
       renderMarkdown: (text) => this.md.render(text),
       onUserMessage: (message) => {
         this.trajectory?.invalidate();
@@ -536,7 +541,10 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     this.showSessionsList();
   }
 
-  private createOpenAIClient(context: OpenAIConnectionContext): {
+  private createOpenAIClient(
+    context: OpenAIConnectionContext,
+    root: string
+  ): {
     client: OpenAI | null;
     apiKey?: string;
     model: string;
@@ -553,7 +561,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     usingPlus: boolean;
     configurationError?: string;
   } {
-    const settings = this.resolveCurrentSettings();
+    const settings = this.resolveCurrentSettings(undefined, root);
     const { plusApiKey, connection } = context;
 
     const {
@@ -622,7 +630,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     compactPromptTokenThreshold: number;
     usage: unknown | null;
   } {
-    const settings = this.resolveCurrentSettings();
+    const settings = this.resolveCurrentSettings(undefined, session?.workingDirectory ?? session?.worktreePath);
     return {
       model: settings.model,
       thinkingEnabled: settings.thinkingEnabled,
@@ -643,10 +651,13 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private resolveCurrentSettings(trace?: SettingsTrace): ResolvedDeepcodingSettings {
+  private resolveCurrentSettings(
+    trace?: SettingsTrace,
+    root = this.sessionManager.getWorkingDirectory()
+  ): ResolvedDeepcodingSettings {
     return resolveSettingsSources(
       this.readUserSettings(),
-      this.readProjectSettings(),
+      this.readProjectSettings(root),
       {
         model: DEFAULT_MODEL,
         baseURL: DEFAULT_BASE_URL,
@@ -672,8 +683,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  private readProjectSettings(): DeepcodingSettings | null {
-    const workspaceRoot = this.getWorkspaceRoot();
+  private readProjectSettings(workspaceRoot: string): DeepcodingSettings | null {
     try {
       const settingsPath = path.join(workspaceRoot, ".deepcode", "settings.json");
       if (!fs.existsSync(settingsPath)) {
@@ -748,7 +758,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     html = html.replace(/\{\{composerJsUri\}\}/g, composerJsUri.toString());
     html = html.replace(/\{\{iconUri\}\}/g, iconUri.toString());
     html = html.replace(/\{\{workspaceRoot\}\}/g, () =>
-      JSON.stringify(this.getWorkspaceRoot()).replace(/</g, "\\u003c")
+      JSON.stringify(this.sessionManager.getWorkingDirectory()).replace(/</g, "\\u003c")
     );
     html = html.replace(/\{\{userHome\}\}/g, () => JSON.stringify(os.homedir()).replace(/</g, "\\u003c"));
 
@@ -756,7 +766,8 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
   }
 
   private async openFileInEditor(filePath: string, line: number): Promise<void> {
-    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(filePath));
+    const absolutePath = path.resolve(this.sessionManager.getWorkingDirectory(), filePath);
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath));
     const editor = await vscode.window.showTextDocument(document, {
       preview: false,
       preserveFocus: false,

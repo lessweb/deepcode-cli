@@ -3,3 +3,4 @@ dist/
 *.tgz
 *.log
 package-lock.json
+*.md

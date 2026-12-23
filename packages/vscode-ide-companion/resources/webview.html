@@ -156,7 +156,15 @@
             </svg>
           </button>
         </div>
-        <div class="session-dropdown" id="sessionDropdown"></div>
+        <div class="session-dropdown" id="sessionDropdown">
+          <div class="session-search-box">
+            <div class="picker-scope" id="pickerScope" hidden></div>
+            <input class="session-search-input" id="sessionSearch" type="text" role="combobox"
+              aria-controls="sessionOptions" aria-expanded="true" autocomplete="off" />
+          </div>
+          <div class="session-dropdown-list" id="sessionOptions" role="listbox"></div>
+          <div class="picker-footer" id="pickerFooter" role="status" hidden></div>
+        </div>
       </div>
 
       <!-- 聊天视图 -->
@@ -192,6 +200,7 @@
           <div id="queueList" class="queue-list" hidden></div>
           <div id="queueEditBar" class="queue-edit-bar" hidden>Editing pending message <button id="queueEditSave" type="button">Save</button> <button id="queueEditCancel" type="button">Cancel</button></div>
           <div class="command-notice" id="commandNotice" role="status" hidden></div>
+          <div class="command-notice" id="missingWorktree" role="status" hidden>Worktree unavailable. This conversation is read-only.</div>
           <div class="plan-implementation-menu" id="planImplementationMenu" role="menu" aria-labelledby="planImplementationTitle" hidden>
             <div class="skills-popup-header" id="planImplementationTitle">Plan ready</div>
             <div class="skills-popup-list" id="planImplementationChoices"></div>
@@ -248,7 +257,7 @@
       composerState.sessionId = savedState.sessionId || null;
       const savedDraft = savedState.drafts?.[composerState.sessionId || "new"];
       composerState.planMode = savedDraft?.planMode === true;
-      const workspaceRoot = {{workspaceRoot}};
+      let workspaceRoot = {{workspaceRoot}};
       const userHome = {{userHome}};
       const app = document.querySelector(".app");
       const messages = document.getElementById("messages");
@@ -357,8 +366,13 @@
       let hasLoadedSession = false;
       let currentSessionStatus = null;
       let allSessions = [];
-      let sessionSearchInput = null;
-      let sessionDropdownList = null;
+      const sessionSearchInput = document.getElementById("sessionSearch");
+      const sessionDropdownList = document.getElementById("sessionOptions");
+      const pickerFooter = document.getElementById("pickerFooter");
+      const pickerScope = document.getElementById("pickerScope");
+      let worktreePicker = null;
+      let pickerRows = [];
+      let pickerIndex = 0;
       let lastMessageRole = null;
       let currentThinkingBubble = null; // 记录当前展开的思考气泡
       let availableSkills = []; // 可用的技能列表
@@ -432,6 +446,7 @@
       const slashPopup = document.getElementById("slashPopup");
       const slashPopupList = document.getElementById("slashPopupList");
       const commandNotice = document.getElementById("commandNotice");
+      const missingWorktree = document.getElementById("missingWorktree");
       let slashMatches = [];
       let slashIndex = 0;
       let slashDismissedText = null;
@@ -2428,76 +2443,98 @@
 
       function updateSessionDropdown(sessions) {
         allSessions = sessions || [];
-        sessionDropdown.innerHTML = "";
-
-        // 创建搜索框
-        const searchBox = document.createElement("div");
-        searchBox.className = "session-search-box";
-        const searchInput = document.createElement("input");
-        searchInput.type = "text";
-        searchInput.className = "session-search-input";
-        searchInput.placeholder = "Search sessions...";
-        searchBox.appendChild(searchInput);
-        sessionDropdown.appendChild(searchBox);
-
-        // 创建列表容器
-        const listContainer = document.createElement("div");
-        listContainer.className = "session-dropdown-list";
-        sessionDropdown.appendChild(listContainer);
-
-        // 保存引用
-        sessionSearchInput = searchInput;
-        sessionDropdownList = listContainer;
-
-        // 渲染所有会话
-        renderFilteredSessions("");
-
-        // 添加搜索事件
-        searchInput.addEventListener("input", (e) => {
-          renderFilteredSessions(e.target.value);
-        });
-
-        // 阻止搜索框点击事件冒泡
-        searchInput.addEventListener("click", (e) => {
-          e.stopPropagation();
-        });
+        if (sessionDropdown.classList.contains("show") && !showingWorktrees()) renderPicker();
       }
 
-      function formatSessionDate(dateString) {
-        const date = new Date(dateString);
-        const now = new Date();
-        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-        const yesterday = new Date(today);
-        yesterday.setDate(yesterday.getDate() - 1);
-        const sessionDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      function showingWorktrees() {
+        return worktreePicker && !worktreePicker.scope;
+      }
 
-        // 计算天数差异
-        const diffTime = today.getTime() - sessionDate.getTime();
-        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+      function openPicker(worktrees = null) {
+        worktreePicker = worktrees;
+        sessionDropdown.classList.add("show");
+        sessionSelector.classList.add("open");
+        sessionSearchInput.value = showingWorktrees() ? worktreePicker.search : "";
+        pickerIndex = showingWorktrees() ? worktreePicker.index : 0;
+        renderPicker();
+        sessionSearchInput.focus();
+      }
 
-        if (diffDays === 0) {
-          return "Today";
-        } else if (diffDays === 1) {
-          return "Yesterday";
-        } else if (diffDays >= 2 && diffDays <= 7) {
-          // 显示具体的星期几
-          const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-          return weekdays[sessionDate.getDay()];
+      function closePicker() {
+        sessionDropdown.classList.remove("show");
+        sessionSelector.classList.remove("open");
+        worktreePicker = null;
+      }
+
+      function pickerLabel(className, text) {
+        const label = document.createElement("span");
+        label.className = className;
+        label.textContent = text;
+        return label;
+      }
+
+      function addPickerRow(parent, entry, title, details, current) {
+        const item = document.createElement("div");
+        item.className = "session-dropdown-item";
+        item.id = "picker-option-" + pickerRows.length;
+        item.setAttribute("role", "option");
+        item.append(title);
+        if (current) item.append(pickerLabel("picker-current", "← current"));
+        item.append(pickerLabel("session-dropdown-time", details));
+        item.addEventListener("mousedown", (event) => event.preventDefault());
+        item.addEventListener("click", () => activatePickerRow(entry));
+        parent.appendChild(item);
+        pickerRows.push({ item, entry });
+      }
+
+      function movePicker(index) {
+        pickerIndex = Math.max(0, Math.min(pickerRows.length - 1, index));
+        pickerRows.forEach(({ item }, i) => {
+          item.classList.toggle("active", i === pickerIndex);
+          item.setAttribute("aria-selected", String(i === pickerIndex));
+        });
+        const selected = pickerRows[pickerIndex];
+        if (selected) {
+          sessionSearchInput.setAttribute("aria-activedescendant", selected.item.id);
+          selected.item.scrollIntoView({ block: "nearest" });
         } else {
-          return null; // 超过7天，不显示
+          sessionSearchInput.removeAttribute("aria-activedescendant");
         }
       }
 
-      function renderFilteredSessions(searchQuery) {
-        if (!sessionDropdownList) return;
+      function renderPicker() {
+        const trees = showingWorktrees();
+        const query = sessionSearchInput.value.toLowerCase().trim();
+        const placeholder = trees ? "Search worktrees..." : "Search sessions...";
+        sessionSearchInput.placeholder = placeholder;
+        sessionSearchInput.setAttribute("aria-label", placeholder);
+        pickerScope.hidden = !worktreePicker;
+        pickerScope.textContent = worktreePicker?.scope || (trees ? "Worktrees" : "");
+        pickerScope.title = pickerScope.textContent;
+        sessionDropdownList.replaceChildren();
+        sessionDropdownList.classList.toggle("worktree-list", Boolean(trees));
+        pickerRows = [];
+        if (trees) {
+          for (const tree of worktreePicker.worktrees) {
+            const branch = tree.branch || "detached HEAD";
+            if (!branch.toLowerCase().includes(query) && !tree.path.toLowerCase().includes(query)) continue;
+            const flags = [tree.source && "source checkout", tree.locked && "locked", tree.missing && "missing"];
+            const title = pickerLabel("session-dropdown-summary", [branch, ...flags.filter(Boolean)].join(" · "));
+            title.title = title.textContent;
+            addPickerRow(sessionDropdownList, tree, title, tree.path, tree.current);
+          }
+          if (!pickerRows.length) sessionDropdownList.append(pickerLabel("session-dropdown-empty", "No worktrees found"));
+        } else {
+          renderFilteredSessions(query);
+        }
+        movePicker(pickerIndex);
+        updatePickerFooter();
+      }
 
-        sessionDropdownList.innerHTML = "";
-        const query = searchQuery.toLowerCase().trim();
-
-        // 过滤会话
+      function renderFilteredSessions(query) {
         const filteredSessions = allSessions.filter((session) => {
-          const summary = (session.summary || "Untitled").toLowerCase();
-          return summary.includes(query);
+          if (worktreePicker?.scope && session.worktreePath !== worktreePicker.scope) return false;
+          return (session.summary || "Untitled").toLowerCase().includes(query);
         });
 
         // 获取今天的开始时间
@@ -2555,29 +2592,21 @@
           groupDiv.appendChild(titleDiv);
 
           sessions.forEach((session) => {
-            const item = document.createElement("div");
-            item.className = "session-dropdown-item";
-            if (session.id === currentSessionId) {
-              item.classList.add("active");
-            }
-
-            // 高亮搜索关键字
             const summary = session.summary || "Untitled";
-            const highlightedSummary = query
-              ? summary.replace(new RegExp(`(${escapeRegExp(query)})`, 'gi'), '<mark>$1</mark>')
-              : summary;
-
-            item.innerHTML = `
-              <div class="session-dropdown-summary">${highlightedSummary}</div>
-              <div class="session-dropdown-time">${formatSessionTime(session.updateTime)}</div>
-            `;
-            item.addEventListener("click", () => {
-              if (isProcessing()) return;
-              sessionDropdown.classList.remove("show");
-              sessionSelector.classList.remove("open");
-              vscode.postMessage({ type: "selectSession", sessionId: session.id });
-            });
-            groupDiv.appendChild(item);
+            const label = pickerLabel("session-dropdown-summary", "");
+            if (query) {
+              const parts = summary.split(new RegExp(`(${escapeRegExp(query)})`, "gi"));
+              parts.forEach((part, index) => {
+                if (index % 2) {
+                  const mark = document.createElement("mark");
+                  mark.textContent = part;
+                  label.append(mark);
+                } else label.append(part);
+              });
+            } else label.textContent = summary;
+            label.title = session.worktreePath || summary;
+            const time = formatSessionTime(session.updateTime);
+            addPickerRow(groupDiv, session, label, session.missing ? "missing · " + time : time, session.id === currentSessionId);
           });
 
           return groupDiv;
@@ -2620,27 +2649,114 @@
         return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       }
 
-      function toggleSessionDropdown() {
-        const isOpen = sessionDropdown.classList.toggle("show");
-        sessionSelector.classList.toggle("open", isOpen);
-
-        // 打开时清空搜索框并聚焦
-        if (isOpen && sessionSearchInput) {
-          sessionSearchInput.value = "";
-          renderFilteredSessions("");
-          // 延迟聚焦，确保下拉框已完全显示
-          setTimeout(() => {
-            sessionSearchInput.focus();
-          }, 100);
+      function updatePickerFooter(error = "") {
+        const tree = pickerRows[pickerIndex]?.entry;
+        const confirm = worktreePicker?.confirmation;
+        const waiting = worktreePicker?.pending;
+        pickerFooter.hidden = !worktreePicker;
+        sessionSearchInput.readOnly = Boolean(confirm || waiting);
+        pickerFooter.classList.toggle("warning", Boolean(error || confirm));
+        if (error) {
+          pickerFooter.textContent = error;
+        } else if (confirm) {
+          const warnings = [];
+          if (confirm.dirty) warnings.push("Uncommitted changes will be lost.");
+          if (confirm.unmerged) warnings.push("The branch has unmerged commits.");
+          const target = tree.branch ? "worktree and local branch " + tree.branch : "worktree";
+          pickerFooter.textContent = ["Delete " + target + "?", ...warnings, "[Delete? Enter=yes, Esc=no]"].join(" ");
+        } else if (waiting) {
+          pickerFooter.textContent = "Working…";
+        } else if (showingWorktrees()) {
+          const remove = tree && !tree.source && !tree.locked ? " · Del delete" : "";
+          pickerFooter.textContent = "Type to search · ↑/↓ navigate · PgUp/PgDn page · Enter select · Esc cancel" + remove + " · Ctrl+a add · Ctrl+r resume";
+        } else if (worktreePicker) {
+          pickerFooter.textContent = "Enter select · Esc back";
         }
       }
 
-      // 点击其他地方关闭下拉框
-      document.addEventListener("click", (event) => {
-        if (!sessionSelector.contains(event.target) && !sessionDropdown.contains(event.target)) {
-          sessionDropdown.classList.remove("show");
-          sessionSelector.classList.remove("open");
+      function worktreeAction(action, path, token) {
+        if (!showingWorktrees() || worktreePicker.pending || isProcessing()) return;
+        worktreePicker.confirmation = null;
+        worktreePicker.pending = action;
+        updatePickerFooter();
+        vscode.postMessage({ type: "worktreeAction", action, path, token });
+      }
+
+      function activatePickerRow(entry) {
+        if (isProcessing() || worktreePicker?.pending || worktreePicker?.confirmation) return;
+        if (showingWorktrees()) {
+          if (entry.missing) return updatePickerFooter("Worktree directory is missing.");
+          worktreeAction("select", entry.path);
+        } else {
+          closePicker();
+          vscode.postMessage({ type: "selectSession", sessionId: entry.id });
         }
+      }
+
+      function cancelPicker() {
+        if (worktreePicker?.pending) return;
+        if (worktreePicker?.confirmation) {
+          worktreePicker.confirmation = null;
+          updatePickerFooter();
+        } else if (sessionSearchInput.value) {
+          sessionSearchInput.value = "";
+          pickerIndex = 0;
+          renderPicker();
+        } else if (worktreePicker?.scope) {
+          worktreePicker.scope = null;
+          openPicker(worktreePicker);
+        } else {
+          closePicker();
+          promptInput.focus();
+        }
+      }
+
+      sessionSearchInput.addEventListener("input", () => {
+        pickerIndex = 0;
+        renderPicker();
+      });
+
+      sessionSearchInput.addEventListener("keydown", (event) => {
+        if (event.isComposing) return;
+        const key = event.key;
+        const row = pickerRows[pickerIndex];
+        const tree = showingWorktrees() && row?.entry;
+        const confirm = worktreePicker?.confirmation;
+        if (key === "Escape") {
+          cancelPicker();
+        } else if (worktreePicker?.pending) {
+          // Ignore repeated keys while the host is updating the list.
+        } else if (confirm) {
+          if (key === "Enter" && !event.repeat && tree?.path === confirm.path) {
+            worktreeAction("delete", confirm.path, confirm.token);
+          }
+        } else if (showingWorktrees() && event.ctrlKey && key.toLowerCase() === "a") {
+          worktreeAction("add");
+        } else if (showingWorktrees() && event.ctrlKey && key.toLowerCase() === "r") {
+          if (tree) {
+            worktreePicker.search = sessionSearchInput.value;
+            worktreePicker.index = pickerIndex;
+            worktreePicker.scope = tree.path;
+            openPicker(worktreePicker);
+          }
+        } else if (tree && key === "Delete") {
+          if (tree.source || tree.path === worktreePicker.sourceRoot) updatePickerFooter("The source checkout cannot be deleted.");
+          else if (tree.locked) updatePickerFooter("This worktree is locked.");
+          else worktreeAction("prepareDelete", tree.path);
+        } else if (key === "Enter") {
+          if (row && !event.repeat) activatePickerRow(row.entry);
+        } else if (["ArrowUp", "ArrowDown", "PageUp", "PageDown"].includes(key)) {
+          const page = Math.max(1, Math.floor(sessionDropdownList.clientHeight / (row?.item.offsetHeight || 1)));
+          const delta = key.startsWith("Page") ? page : 1;
+          movePicker(pickerIndex + (key.endsWith("Up") ? -delta : delta));
+          updatePickerFooter();
+        } else return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+
+      document.addEventListener("click", (event) => {
+        if (!sessionSelector.contains(event.target) && !sessionDropdown.contains(event.target)) closePicker();
       });
 
       function interruptRequest() {
@@ -2666,8 +2782,7 @@
           return;
         }
         if (sessionDropdown.classList.contains("show")) {
-          sessionDropdown.classList.remove("show");
-          sessionSelector.classList.remove("open");
+          cancelPicker();
           return;
         }
         if (composerState.pendingPlanImplementation && !isProcessing()) {
@@ -2705,6 +2820,7 @@
       autoResizePrompt();
 
       function sendUserPromptText(text, skills, imageUrls, options = {}) {
+        if (!missingWorktree.hidden) return false;
         const trimmed = (text || "").trim();
         const normalizedImages = Array.isArray(imageUrls) ? imageUrls.filter(Boolean) : [];
         const permissions = Array.isArray(options.permissions) ? options.permissions : undefined;
@@ -2768,6 +2884,7 @@
           selectSlashCommand(submission.item);
           return;
         }
+        if (!missingWorktree.hidden) return;
 
         if (isProcessing()) {
           if (commandBusy || !currentSessionId) return;
@@ -2799,13 +2916,13 @@
 
       sessionSelector.addEventListener("click", (event) => {
         event.stopPropagation();
-        toggleSessionDropdown();
+        if (sessionDropdown.classList.contains("show")) closePicker();
+        else openPicker();
       });
 
       newSessionBtn.addEventListener("click", () => {
         if (isProcessing()) return;
-        sessionDropdown.classList.remove("show");
-        sessionSelector.classList.remove("open");
+        closePicker();
         saveComposerState();
         vscode.postMessage({ type: "createNewSession" });
         inputHistory = [];
@@ -3077,7 +3194,39 @@
           return;
         }
         if (message.type === "openSessionPicker") {
-          if (!sessionDropdown.classList.contains("show")) toggleSessionDropdown();
+          openPicker();
+          return;
+        }
+        if (message.type === "workingDirectory") {
+          workspaceRoot = message.path;
+          return;
+        }
+        if (message.type === "openWorktreePicker") {
+          openPicker({ worktrees: message.worktrees, sourceRoot: message.sourceRoot, search: "", index: 0 });
+          return;
+        }
+        if (message.type === "worktreeDeleteConfirmation") {
+          if (worktreePicker?.pending === "prepareDelete" && pickerRows[pickerIndex]?.entry.path === message.path) {
+            worktreePicker.pending = null;
+            worktreePicker.confirmation = message;
+            updatePickerFooter();
+          }
+          return;
+        }
+        if (message.type === "worktreeError") {
+          if (worktreePicker) {
+            worktreePicker.pending = null;
+            worktreePicker.confirmation = null;
+            updatePickerFooter(message.message);
+          } else {
+            commandNotice.textContent = message.message;
+            commandNotice.hidden = false;
+          }
+          return;
+        }
+        if (message.type === "closeWorktreePicker") {
+          closePicker();
+          promptInput.focus();
           return;
         }
         if (message.type === "olderHistory") {
@@ -3091,6 +3240,7 @@
         }
         if (message.type === "refreshSessionHistory") {
           if (message.sessionId !== currentSessionId) return;
+          if ("missing" in message) missingWorktree.hidden = !message.missing;
           const previousTop = messages.scrollTop;
           const requests = normalizeAskPermissions(message.askPermissions);
           // Permission choices refer to the history before this edit; rebuild those controls only.
@@ -3112,6 +3262,7 @@
           return;
         }
         if (message.type === "initializeEmpty" || message.type === "loadSession") {
+          missingWorktree.hidden = !message.missing;
           setHistoryToken(message.historyToken);
           // Carry forward drafts saved before per-session draft storage was introduced.
           if (!hasLoadedSession && !savedState.drafts && savedState.promptText) {
@@ -3218,6 +3369,7 @@
           if (message.sessionId && currentSessionId && message.sessionId !== currentSessionId) {
             return;
           }
+          if ("missing" in message) missingWorktree.hidden = !message.missing;
           if (message.sessionId) {
             composerState.updateSession(message.sessionId, message.planMode === true);
             saveComposerState();

@@ -65,8 +65,8 @@ export async function terminal(
   await flush();
   return {
     frame: () => frame,
-    async waitForFrame(pattern: RegExp) {
-      for (let attempt = 0; attempt < 50 && !pattern.test(frame); attempt++) await flush();
+    async waitForFrame(pattern: RegExp, attempts = 50) {
+      for (let attempt = 0; attempt < attempts && !pattern.test(frame); attempt++) await flush();
       assert.match(frame, pattern);
     },
     rawFrame: () => rawFrame,

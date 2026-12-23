@@ -28,6 +28,13 @@ export interface ProviderDeps {
   sessionManager: Pick<
     SessionManager,
     | "listSessions"
+    | "getSourceRoot"
+    | "getWorkingDirectory"
+    | "isWorktreeMissing"
+    | "listWorktrees"
+    | "startWorktreeSession"
+    | "prepareWorktreeDelete"
+    | "deleteWorktree"
     | "getSession"
     | "getActiveSessionId"
     | "setActiveSessionId"
@@ -70,6 +77,7 @@ function sendPendingPlan(manager: ProviderDeps["sessionManager"], postMessage: P
   }
 }
 
+const worktreeActions = new WeakSet<ProviderDeps["sessionManager"]>();
 const activeRequests = new WeakSet<ProviderDeps["sessionManager"]>();
 // The first idle submission is already being sent, even while core initializes
 // the session before assigning its preparing prompt ID.
@@ -78,11 +86,11 @@ const directSubmissions = new WeakMap<ProviderDeps["sessionManager"], { sessionI
 function isBusy(manager: ProviderDeps["sessionManager"]): boolean {
   const session = manager.getSession(manager.getActiveSessionId() ?? "");
   return (
+    worktreeActions.has(manager) ||
     activeRequests.has(manager) ||
     compactions.has(manager) ||
     manager.isSessionRunning(manager.getActiveSessionId() ?? "") ||
-    session?.status === "processing" ||
-    session?.status === "pending"
+    ((session?.status === "processing" || session?.status === "pending") && !manager.isWorktreeMissing(session))
   );
 }
 
@@ -92,18 +100,29 @@ export interface SessionSummary {
   createTime: string;
   updateTime: string;
   status: string;
+  worktreePath: string;
+  missing: boolean;
 }
 
-function toSessionList(
-  sessions: Array<{ id: string; summary?: string | null; createTime: string; updateTime: string; status: string }>
-): SessionSummary[] {
-  return sessions.map((s) => ({
-    id: s.id,
-    summary: s.summary || "Untitled",
-    createTime: s.createTime,
-    updateTime: s.updateTime,
-    status: s.status,
-  }));
+type SessionListReader = Pick<SessionManager, "getSourceRoot" | "isWorktreeMissing" | "listSessions">;
+
+function toSessionList(manager: SessionListReader): SessionSummary[] {
+  const missingByPath = new Map<string, boolean>();
+  return manager.listSessions().map((session) => {
+    const worktreePath = session.worktreePath ?? manager.getSourceRoot();
+    const directory = session.workingDirectory ?? worktreePath;
+    const missing = missingByPath.get(directory) ?? manager.isWorktreeMissing(session);
+    missingByPath.set(directory, missing);
+    return {
+      id: session.id,
+      summary: session.summary || "Untitled",
+      createTime: session.createTime,
+      updateTime: session.updateTime,
+      status: session.status,
+      worktreePath,
+      missing,
+    };
+  });
 }
 
 /**
@@ -136,6 +155,51 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
     await sendSkillsList(sessionManager, postMessage);
     postUndoState(sessionManager, postMessage);
     return true;
+  }
+
+  if (msg.type === "worktreeAction") {
+    await handleWorktreeAction(msg, deps);
+    return true;
+  }
+
+  if (worktreeActions.has(sessionManager)) return true;
+
+  if (
+    msg.type === "userPrompt" ||
+    msg.type === "enqueuePrompt" ||
+    msg.type === "undoAction" ||
+    msg.type === "planImplementationChoice" ||
+    (msg.type === "slashCommand" && ["undo", "fork", "compact", "continue", "init"].includes(String(msg.command)))
+  ) {
+    const id = sessionManager.getActiveSessionId();
+    if (id && sessionManager.isWorktreeMissing(id)) {
+      postMessage({
+        type: "sessionStatus",
+        sessionId: id,
+        status: "idle",
+        missing: true,
+        askPermissions: null,
+        processes: null,
+      });
+      if (msg.type === "planImplementationChoice") {
+        pendingPlans.delete(sessionManager);
+        postMessage({ type: "loading", value: false, status: "idle" });
+      }
+      const text = "This worktree is unavailable. Open /worktree to choose another.";
+      if (msg.type === "undoAction" || msg.type === "enqueuePrompt") {
+        postMessage({
+          type: "undoResult",
+          requestId: msg.requestId,
+          action: msg.action,
+          sessionId: id,
+          ok: false,
+          error: text,
+        });
+      } else {
+        postMessage({ type: "commandNotice", text });
+      }
+      return true;
+    }
   }
 
   if (msg.type === "requestSkills") {
@@ -328,12 +392,12 @@ function loadInitialSession(
   renderMarkdown: (text: string) => string
 ): void {
   const sessions = sessionManager.listSessions();
-  const sessionsList = toSessionList(sessions);
 
   if (sessions.length === 0) {
+    postMessage({ type: "workingDirectory", path: sessionManager.getWorkingDirectory() });
     postMessage({
       type: "initializeEmpty",
-      sessions: sessionsList,
+      sessions: [],
       status: null,
     });
     return;
@@ -359,18 +423,19 @@ export function loadSession(
   openUndoSessions.delete(sessionManager);
   sessionManager.setActiveSessionId(sessionId);
   if (changedSession) releaseQueueEdit(sessionManager);
-  const sessions = sessionManager.listSessions();
-
+  const missing = sessionManager.isWorktreeMissing(session);
+  postMessage({ type: "workingDirectory", path: sessionManager.getWorkingDirectory() });
   postMessage({
     type: "loadSession",
+    missing,
     sessionId,
     summary: session.summary || "Untitled",
-    status: session.status,
+    status: missing ? "idle" : session.status,
     planMode: session.planMode === true,
-    pluginRateLimitedTool: session.pluginRateLimitedTool ?? null,
-    askPermissions: session.askPermissions,
-    processes: serializeProcesses(session.processes),
-    sessions: toSessionList(sessions),
+    pluginRateLimitedTool: missing ? null : (session.pluginRateLimitedTool ?? null),
+    askPermissions: missing ? null : session.askPermissions,
+    processes: missing ? null : serializeProcesses(session.processes),
+    sessions: toSessionList(sessionManager),
     ...readLatestHistory(sessionManager, sessionId, renderMarkdown),
   });
   postUndoState(sessionManager, postMessage);
@@ -414,29 +479,30 @@ function serializeSessionMessages(messages: SessionMessage[], renderMarkdown: (t
 /** Refresh persisted history without switching sessions or releasing a composer/queue draft. */
 export function refreshSessionHistory(
   sessionId: string,
-  manager: Pick<SessionManager, "getSession" | "readSessionHistoryPage" | "listSessions">,
+  manager: SessionListReader & Pick<SessionManager, "getSession" | "readSessionHistoryPage">,
   postMessage: PostMessageFn,
   renderMarkdown: (text: string) => string
 ): void {
   const session = manager.getSession(sessionId);
   if (!session) return;
+  const missing = manager.isWorktreeMissing(session);
   postMessage({
     type: "refreshSessionHistory",
+    missing,
     sessionId,
     summary: session.summary || "Untitled",
-    status: session.status,
-    askPermissions: session.askPermissions,
-    pluginRateLimitedTool: session.pluginRateLimitedTool ?? null,
+    status: missing ? "idle" : session.status,
+    askPermissions: missing ? null : session.askPermissions,
+    pluginRateLimitedTool: missing ? null : (session.pluginRateLimitedTool ?? null),
     ...readLatestHistory(manager, sessionId, renderMarkdown),
-    sessions: toSessionList(manager.listSessions()),
+    sessions: toSessionList(manager),
   });
 }
 
 function showSessionsList(sessionManager: ProviderDeps["sessionManager"], postMessage: PostMessageFn): void {
-  const sessions = sessionManager.listSessions();
   postMessage({
     type: "showSessionsList",
-    sessions: toSessionList(sessions),
+    sessions: toSessionList(sessionManager),
   });
 }
 
@@ -450,12 +516,11 @@ async function createNewSession(
   openUndoSessions.delete(sessionManager);
   sessionManager.setActiveSessionId(null);
   releaseQueueEdit(sessionManager);
-  const sessions = sessionManager.listSessions();
-
+  postMessage({ type: "workingDirectory", path: sessionManager.getWorkingDirectory() });
   postMessage({
     type: "initializeEmpty",
     fresh,
-    sessions: toSessionList(sessions),
+    sessions: toSessionList(sessionManager),
     status: null,
   });
   await sendSkillsList(sessionManager, postMessage);
@@ -466,7 +531,8 @@ async function sendSkillsList(
   postMessage: PostMessageFn,
   sessionId?: string
 ): Promise<void> {
-  const skills = await sessionManager.listSkills(sessionId ?? sessionManager.getActiveSessionId() ?? undefined);
+  const id = sessionId ?? sessionManager.getActiveSessionId() ?? undefined;
+  const skills = id && sessionManager.isWorktreeMissing(id) ? [] : await sessionManager.listSkills(id);
   postMessage({ type: "skillsList", skills });
 }
 
@@ -563,11 +629,7 @@ async function handlePrompt(
       });
     }
 
-    const sessions = sessionManager.listSessions();
-    postMessage({
-      type: "showSessionsList",
-      sessions: toSessionList(sessions),
-    });
+    showSessionsList(sessionManager, postMessage);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (prompt === "/continue") postMessage({ type: "commandNotice", text: message });
@@ -621,6 +683,48 @@ function serializeProcesses(
   return serialized;
 }
 
+async function openWorktreePicker(manager: ProviderDeps["sessionManager"], postMessage: PostMessageFn): Promise<void> {
+  const worktrees = await manager.listWorktrees();
+  showSessionsList(manager, postMessage);
+  postMessage({ type: "openWorktreePicker", worktrees, sourceRoot: manager.getSourceRoot() });
+}
+
+async function handleWorktreeAction(msg: Record<string, unknown>, deps: ProviderDeps): Promise<void> {
+  const { sessionManager: manager, postMessage } = deps;
+  if (worktreeActions.has(manager)) return;
+  if (isBusy(manager)) {
+    postMessage({ type: "worktreeError", message: "Wait for the current request to finish." });
+    return;
+  }
+  worktreeActions.add(manager);
+  try {
+    const { action, token } = msg;
+    const path = typeof msg.path === "string" ? msg.path : undefined;
+    if (action === "add" || (action === "select" && path)) {
+      await manager.startWorktreeSession(action === "add" ? undefined : path);
+      postMessage({ type: "closeWorktreePicker" });
+      await createNewSession(manager, postMessage);
+    } else if (action === "prepareDelete" && path) {
+      const confirmation = await manager.prepareWorktreeDelete(path);
+      postMessage({ type: "worktreeDeleteConfirmation", path, ...confirmation });
+    } else if (action === "delete" && path && typeof token === "string" && token) {
+      const previousDirectory = manager.getWorkingDirectory();
+      try {
+        await manager.deleteWorktree(path, token);
+      } finally {
+        // The checkout may be gone even when Git could not delete its branch.
+        if (manager.getWorkingDirectory() !== previousDirectory) await createNewSession(manager, postMessage);
+        await openWorktreePicker(manager, postMessage);
+      }
+    }
+  } catch (error) {
+    postMessage({ type: "worktreeError", message: error instanceof Error ? error.message : String(error) });
+  } finally {
+    worktreeActions.delete(manager);
+    postUndoState(manager, postMessage);
+  }
+}
+
 async function handleSlashCommand(msg: Record<string, unknown>, deps: ProviderDeps): Promise<void> {
   const { sessionManager: manager, postMessage, renderMarkdown } = deps;
   const command = msg.command;
@@ -630,6 +734,8 @@ async function handleSlashCommand(msg: Record<string, unknown>, deps: ProviderDe
   try {
     if (command === "new") {
       await createNewSession(manager, postMessage);
+    } else if (command === "worktree") {
+      await openWorktreePicker(manager, postMessage);
     } else if (command === "resume" || (command === "continue" && (!sessionId || !manager.getSession(sessionId)))) {
       showSessionsList(manager, postMessage);
       postMessage({ type: "openSessionPicker" });

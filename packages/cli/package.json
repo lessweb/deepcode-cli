@@ -29,7 +29,7 @@
     "bundle": "node ../../scripts/esbuild.config.js",
     "build": "npm run typecheck && npm run bundle && node ../../scripts/copy-bundle-assets.js && node -e \"import('node:fs').then(f => f.chmodSync('dist/cli.js', 0o755))\"",
     "prepublishOnly": "npm run build",
-    "format": "prettier --write .",
+    "format": "prettier --ignore-path ../../.prettierignore --write .",
     "test": "node src/tests/run-tests.mjs"
   },
   "dependencies": {
