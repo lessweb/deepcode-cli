@@ -104,6 +104,14 @@ async function harness(t: TestContext, busy = false, tty = true) {
     submissions,
     writes,
     editorChanges,
+    async openEditor(keys = "\x07") {
+      const index = edits.length;
+      input.write(keys);
+      const deadline = Date.now() + 2_000;
+      while (edits.length === index && Date.now() < deadline) await setTimeout(10);
+      assert.equal(edits.length, index + 1, "expected exactly one new vim process");
+      return edits[index];
+    },
     async waitForEditorExit() {
       const deadline = Date.now() + 2_000;
       while ((editorChanges.at(-1)?.running !== false || !rawMode) && Date.now() < deadline) {
@@ -132,17 +140,16 @@ test("Ctrl+G edits busy input, suspends terminal output, restores modes and supp
   const h = await harness(t, true);
   assert.doesNotMatch(h.writes.join(""), /\x1b\[\?1004h/);
   await h.send("draft");
-  await h.send("\x07\x07");
-  assert.equal(h.edits.length, 1);
-  assert.equal(h.edits[0].seed, "draft");
+  const edit = await h.openEditor("\x07\x07");
+  assert.equal(edit.seed, "draft");
   assert.equal(h.rawMode(), false);
   const count = h.writes.length;
   await h.update({ busy: false, screenWidth: 80 });
   assert.equal(h.writes.length, count, "no output while vim owns the terminal, even on resize");
-  h.edits[0].finish("编辑\nnext\n");
+  edit.finish("编辑\nnext\n");
   await h.waitForEditorExit();
   assert.equal(h.rawMode(), true);
-  assert.equal(fs.existsSync(path.dirname(h.edits[0].file)), false);
+  assert.equal(fs.existsSync(path.dirname(edit.file)), false);
   assert.equal(h.submissions.length, 0);
   assert.match(h.latest(), /编辑/);
   assert.match(h.writes.slice(count).join(""), /\x1b\[\?2004h/);
@@ -158,12 +165,12 @@ test("Ctrl+G edits busy input, suspends terminal output, restores modes and supp
 
 test("empty input can open vim and a saved empty file clears the draft", async (t) => {
   const h = await harness(t);
-  await h.send("\x07");
-  assert.equal(h.edits[0].seed, "");
-  h.edits[0].finish("hello\n");
+  const first = await h.openEditor();
+  assert.equal(first.seed, "");
+  first.finish("hello\n");
   await h.waitForEditorExit();
-  await h.send("\x07");
-  h.edits[1].finish("");
+  const second = await h.openEditor();
+  second.finish("");
   await h.waitForEditorExit();
   await h.send("\r");
   assert.equal(h.submissions.length, 0);
@@ -176,12 +183,12 @@ test("unchanged and failed editing preserve cursor and draft", async (t) => {
   const h = await harness(t);
   await h.send("hello");
   await h.send("\x1b[D");
-  await h.send("\x07");
-  h.edits[0].finish();
+  const unchanged = await h.openEditor();
+  unchanged.finish();
   await h.waitForEditorExit();
   await h.send("!");
-  await h.send("\x07");
-  h.edits[1].finish("lost", 1);
+  const failed = await h.openEditor();
+  failed.finish("lost", 1);
   await h.waitForEditorExit();
   assert.match(h.latest(), /Could not edit in vim/);
   assert.equal(h.rawMode(), true);
@@ -204,9 +211,9 @@ test("long pastes expand for vim, keep attachments and remain undoable in queue 
     },
   });
   await h.send(`\x1b[200~${original}\x1b[201~`);
-  await h.send("\x07");
-  assert.equal(h.edits[0].seed, "prefix " + original);
-  h.edits[0].finish("edited\n");
+  const edit = await h.openEditor();
+  assert.equal(edit.seed, "prefix " + original);
+  edit.finish("edited\n");
   await h.waitForEditorExit();
   assert.equal(h.editorChanges.at(-1)?.draft?.planMode, true);
   assert.equal(h.editorChanges.at(-1)?.draft?.selectedSkills?.[0].name, "test");
@@ -242,10 +249,9 @@ test("non-TTY output does not launch vim", async (t) => {
 test("file completion releases its input listener while vim edits the prompt", async (t) => {
   const h = await harness(t);
   await h.send("@");
-  await h.send("\x07");
-  assert.equal(h.edits.length, 1);
-  assert.equal(h.edits[0].seed, "@");
-  h.edits[0].finish("file reference\n");
+  const edit = await h.openEditor();
+  assert.equal(edit.seed, "@");
+  edit.finish("file reference\n");
   await h.waitForEditorExit();
   await h.send("\r");
   assert.equal(h.submissions[0].text, "file reference");

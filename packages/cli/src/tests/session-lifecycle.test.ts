@@ -107,23 +107,21 @@ for (const next of ["Use the default settings.", "/continue"]) {
     await h.submit("Ask me which settings to use.");
     const id = h.manager.getActiveSessionId()!;
     await h.manager.waitForSessionIdle(id);
-    await h.send("");
+    await h.waitForFrame(/Which settings\?/);
     assert.equal(h.manager.getSession(id)?.status, "waiting_for_user");
-    assert.match(h.frame(), /Which settings\?/);
     h.manager.enqueuePrompt(id, { text: "also keep the existing files" });
     await h.send("\x1b");
+    await h.waitForFrame(/Type your message/);
     assert.equal(h.manager.getSession(id)?.status, "interrupted");
-    assert.match(h.frame(), /Type your message/);
     assert.equal(requests.length, 1, "cancelling must not automatically consume queued input");
     await h.submit(next);
     await h.manager.waitForSessionIdle(id);
-    await h.send("");
+    await h.waitForFrame(/Type your message/);
     assert.equal(requests.length, 2);
     assert.ok(requests[1].some((message) => message.content === "also keep the existing files"));
     if (next !== "/continue") assert.ok(requests[1].some((message) => message.content === next));
     assert.equal(h.manager.getSession(id)?.status, "completed");
     assert.deepEqual(h.manager.listQueuedMessages(id), []);
-    assert.match(h.frame(), /Type your message/);
   });
 }
 
