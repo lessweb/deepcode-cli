@@ -14,6 +14,7 @@ import { getClipboardPasteShortcutLabel } from "./utils/clipboard-paste-shortcut
 export { isValidSessionId };
 
 export interface ParsedCliArgs {
+  acp: boolean;
   /** Replace the project-level settings input. */
   settingsFile: string | undefined;
   /** Configure the DeepCode Plus API key and exit. */
@@ -87,8 +88,25 @@ async function configureYargs(argv?: string[]) {
   const rawArgv = argv ?? hideBin(process.argv);
   const yargsInstance = Yargs(rawArgv)
     .locale("en")
+    .parserConfiguration({ "populate--": true })
     .scriptName("deepcode")
-    .usage("Usage: $0 [options] [command]\n\nDeep Code - Launch the interactive CLI or run one prompt with --exec")
+    .usage("Usage: $0 [command] [options]")
+    .option("settings", {
+      alias: "s",
+      type: "string",
+      requiresArg: true,
+      describe: "Path to a settings JSON file",
+    })
+    .check((args) =>
+      args.settings === undefined || (typeof args.settings === "string" && args.settings.trim() !== "")
+        ? true
+        : "--settings / -s requires a non-empty file path."
+    )
+    .command("acp", "Start the Agent Client Protocol server for IDEs", (args) =>
+      args
+        .usage("Usage: $0 acp [options]")
+        .check((argv) => (argv["--"] ? "acp does not accept positional arguments." : true))
+    )
     .command("$0 [query..]", "Launch Deep Code CLI", (yargsInstance: Argv) =>
       yargsInstance
         .option("doctor", {
@@ -100,12 +118,6 @@ async function configureYargs(argv?: string[]) {
           type: "boolean",
           default: false,
           describe: "Configure your DeepCode Plus API Key",
-        })
-        .option("settings", {
-          alias: "s",
-          type: "string",
-          requiresArg: true,
-          describe: "Path to a settings JSON file",
         })
         .option("prompt", {
           alias: "p",
@@ -178,10 +190,6 @@ async function configureYargs(argv?: string[]) {
               argv["last"] === true)
           ) {
             return "--plus must be used on its own.";
-          }
-
-          if (typeof argv["settings"] === "string" && argv["settings"].trim() === "") {
-            return "--settings / -s requires a non-empty file path.";
           }
 
           if (sessionId !== undefined) {
@@ -267,7 +275,7 @@ export async function parseArguments(argv?: string[]): Promise<ParsedCliArgs> {
     process.exit(1);
   });
 
-  const parsed = y.parseSync() as Record<string, unknown>;
+  const parsed = y.parseSync();
 
   const resumeRaw = parsed.resume as string | undefined;
   let resume: ParsedCliArgs["resume"];
@@ -290,7 +298,8 @@ export async function parseArguments(argv?: string[]): Promise<ParsedCliArgs> {
   }
 
   return {
-    settingsFile: parsed.settings as string | undefined,
+    acp: parsed._[0] === "acp",
+    settingsFile: parsed.settings,
     plus: parsed.plus === true,
     doctor: parsed.doctor === true,
     prompt: parsed.prompt as string | undefined,

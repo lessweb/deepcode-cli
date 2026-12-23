@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import type { FileState, FileLineEnding } from "./state";
+import type { ToolExecutionContext } from "./tool-types";
 
 export type FileReadMetadata = {
   content: string;
@@ -62,7 +63,10 @@ export function detectEncoding(buffer: Buffer): BufferEncoding {
 }
 
 export function readTextFileWithMetadata(filePath: string): FileReadMetadata {
-  const buffer = fs.readFileSync(filePath);
+  return decodeTextFile(filePath, fs.readFileSync(filePath));
+}
+
+function decodeTextFile(filePath: string, buffer: Buffer): FileReadMetadata {
   const stat = fs.statSync(filePath);
   const encoding = detectEncoding(buffer);
   const raw = buffer.toString(encoding);
@@ -75,16 +79,69 @@ export function readTextFileWithMetadata(filePath: string): FileReadMetadata {
   };
 }
 
+function withLineEndings(content: string, lineEndings: FileLineEnding): string {
+  const normalized = normalizeContent(content);
+  return lineEndings === "CRLF" ? normalized.replace(/\n/g, "\r\n") : normalized;
+}
+
 export function writeTextFile(
   filePath: string,
   content: string,
   encoding: BufferEncoding,
   lineEndings: FileLineEnding
 ): number {
-  const normalized = normalizeContent(content);
-  const toWrite = lineEndings === "CRLF" ? normalized.replace(/\n/g, "\r\n") : normalized;
+  const toWrite = withLineEndings(content, lineEndings);
   fs.writeFileSync(filePath, toWrite, { encoding });
   return Buffer.byteLength(toWrite, encoding === "utf16le" ? "utf16le" : "utf8");
+}
+
+export async function writeToolFile(
+  filePath: string,
+  content: string,
+  previous: FileReadMetadata | null,
+  context: ToolExecutionContext
+): Promise<{ bytes: number; freshMetadata: FileReadMetadata }> {
+  const encoding = previous?.encoding ?? "utf8";
+  const lineEndings = previous?.lineEndings ?? newFileLineEnding(filePath);
+  const toWrite = withLineEndings(content, lineEndings);
+  let started = false;
+  const beforeWrite = () => {
+    context.signal?.throwIfAborted();
+    if (started) throw new Error("A write was already attempted. Read the file again.");
+    const current = fs.existsSync(filePath) ? readTextFileWithMetadata(filePath) : null;
+    if (
+      current?.content !== previous?.content ||
+      current?.encoding !== previous?.encoding ||
+      current?.lineEndings !== previous?.lineEndings
+    ) {
+      throw new Error("File has been modified since read. Read it again before writing.");
+    }
+    started = true;
+    context.onBeforeFileMutation?.(filePath);
+    context.signal?.throwIfAborted();
+  };
+
+  context.signal?.throwIfAborted();
+  if (
+    !context.writeFile ||
+    (await context.writeFile({
+      filePath,
+      content: toWrite,
+      previousContent: previous?.content ?? null,
+      encoding,
+      signal: context.signal,
+      beforeWrite,
+    })) === "local"
+  ) {
+    beforeWrite();
+    fs.writeFileSync(filePath, toWrite, { encoding, flag: previous ? "w" : "wx" });
+  }
+  const saved = fs.readFileSync(filePath);
+  if (!started || !saved.equals(Buffer.from(toWrite, encoding))) {
+    throw new Error("The saved file differs from the requested changes. Read it again before editing.");
+  }
+  context.onAfterFileMutation?.(filePath);
+  return { bytes: saved.length, freshMetadata: decodeTextFile(filePath, saved) };
 }
 
 export function ensureParentDirectory(filePath: string): void {

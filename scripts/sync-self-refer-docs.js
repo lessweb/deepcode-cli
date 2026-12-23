@@ -10,6 +10,7 @@ const topics = [
   "agent-skills",
   "agents-md",
   "plan-mode",
+  "acp",
   "mcp",
   "permission",
   "notify",

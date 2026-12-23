@@ -1,0 +1,16 @@
+{
+  "name": "@vegamo/deepcode-acp-server",
+  "version": "0.7.2",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p ./ --noEmit",
+    "pretest": "npm --prefix ../.. run build",
+    "test": "node --import tsx --test src/tests/*.test.ts"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "1.3.0",
+    "@vegamo/deepcode-core": "file:../core"
+  }
+}

@@ -99,6 +99,11 @@ export type McpSpawnSpec = {
   windowsHide?: boolean;
 };
 
+export type McpConnection = Pick<
+  McpClient,
+  "connect" | "disconnect" | "listTools" | "callTool" | "listPrompts" | "getPrompt" | "listResources" | "readResource"
+>;
+
 export class McpClient {
   private process: ChildProcess | null = null;
   private reader: Interface | null = null;
@@ -115,7 +120,8 @@ export class McpClient {
     private readonly args: string[] = [],
     private readonly env?: Record<string, string>,
     onNotification?: McpNotificationHandler,
-    onDisconnect?: (reason: string) => void
+    onDisconnect?: (reason: string) => void,
+    private readonly cwd?: string
   ) {
     this.notificationHandler = onNotification ?? null;
     this.disconnectHandler = onDisconnect ?? null;
@@ -134,6 +140,7 @@ export class McpClient {
       this.process = spawn(spawnSpec.command, spawnSpec.args, {
         stdio: ["pipe", "pipe", "pipe"],
         env: childEnv,
+        cwd: this.cwd,
         shell: spawnSpec.shell,
         windowsHide: spawnSpec.windowsHide,
       });
@@ -162,7 +169,7 @@ export class McpClient {
         this.reader = null;
         this.process = null;
         if (!this.intentionallyDisconnected && this.disconnectHandler) {
-          this.disconnectHandler(reason);
+          this.disconnectHandler(error.message);
         }
         safeReject(error);
       });
@@ -449,7 +456,12 @@ export class McpClient {
 
   private withStderr(message: string): Error {
     const stderr = this.stderrBuffer.trim();
-    return new Error(stderr ? `${message}. stderr: ${stderr}` : message);
+    let detail = stderr ? `${message}. stderr: ${stderr}` : message;
+    for (const [key, value] of Object.entries({ ...process.env, ...this.env })) {
+      if (value && /api_?key|token|password|secret|authorization/i.test(key))
+        detail = detail.replaceAll(value, "[redacted]");
+    }
+    return new Error(detail);
   }
 }
 

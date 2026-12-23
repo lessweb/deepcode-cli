@@ -5,8 +5,33 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  # Keep standalone branch builds, but prefer the PR's merge check when both
+  # events have already scheduled CI for the same commit.
+  check-push:
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    outputs:
+      duplicate: ${{ steps.runs.outputs.duplicate }}
+    steps:
+      - id: runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          duplicate=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$GITHUB_SHA" \
+            --jq 'any(.workflow_runs[]; .head_branch == env.GITHUB_REF_NAME and .conclusion != "cancelled")' || echo false)
+          echo "duplicate=$duplicate" >> "$GITHUB_OUTPUT"
+
   build-and-test:
+    needs: check-push
+    if: ${{ !cancelled() && needs.check-push.outputs.duplicate != 'true' }}
     name: Node ${{ matrix.node-version }} / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -17,7 +42,8 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macos-latest
+          # macos-latest (ARM64) runs repeatedly expired in the hosted runner queue.
+          - macos-26-intel
         node-version:
           - "22"
           - "24"
@@ -32,17 +58,12 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: npm
 
-      - name: Install dependencies
+      # The root prepare script builds Core and bundles the CLI during npm ci.
+      - name: Install dependencies and build CLI
         run: npm ci
 
       - name: TypeCheck + Lint + Format Check
         run: npm run check
-
-      - name: Build Core
-        run: npm run build --workspace=@vegamo/deepcode-core
-
-      - name: Bundle CLI
-        run: npm run bundle
 
       - name: Build VSCode Extension
         run: npm run build:vscode

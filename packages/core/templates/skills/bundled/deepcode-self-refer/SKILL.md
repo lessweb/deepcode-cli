@@ -1,6 +1,6 @@
 ---
 name: deepcode-self-refer
-description: Get help using, configuring, or troubleshooting Deep Code CLI and its VS Code integration. Covers commands, models, PLUS, Plan Mode, sessions, permissions, notifications, the status line, AGENTS.md, available skills and MCP setup.
+description: Get help using, configuring, or troubleshooting Deep Code CLI, its VS Code extension and ACP integration. Covers commands, models, PLUS, Plan Mode, sessions, permissions, notifications, the status line, AGENTS.md, available skills and MCP setup.
 ---
 
 # Deep Code help
@@ -16,6 +16,7 @@ Read only the relevant topics. Follow a second reference when it affects the ans
 | Question | File stem under `references/` |
 | --- | --- |
 | Installation, launch flags, non-interactive execution, JSON output, shortcuts, slash commands | `quickstart` |
+| Connecting an IDE via ACP, Zed settings, authentication and connection issues | `acp` |
 | Supported models, images, VS Code integration, overview and FAQ | `README` |
 | Settings precedence, thinking and effort, PLUS routing, search, Files API, `--doctor` | `configuration` |
 | Skill discovery, loading, authoring, enablement or missing skills | `agent-skills` |

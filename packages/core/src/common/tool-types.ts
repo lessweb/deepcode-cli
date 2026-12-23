@@ -40,6 +40,18 @@ export type PluginRateLimitedTool = "UnderstandImage" | "WebSearch";
 
 export type SharpLoader = () => Promise<typeof sharp>;
 
+/** Call beforeWrite immediately before applying an edit. Return "local" only before attempting any write. */
+export type EditorFileWriter = (request: {
+  filePath: string;
+  /** Target text including the file's line endings and any byte order mark. */
+  content: string;
+  /** LF-normalized disk text, or null for a new file. */
+  previousContent: string | null;
+  encoding: BufferEncoding;
+  signal?: AbortSignal;
+  beforeWrite: () => void;
+}) => Promise<void | "local">;
+
 export type ToolExecutionContext = {
   signal?: AbortSignal;
   sessionId: string;
@@ -47,6 +59,7 @@ export type ToolExecutionContext = {
   toolCall: ToolCall;
   createOpenAIClient?: CreateOpenAIClient;
   loadSharp?: SharpLoader;
+  writeFile?: EditorFileWriter;
   onProcessStart?: (processId: string | number, command: string) => void;
   onProcessExit?: (processId: string | number) => void;
   onProcessStdout?: (processId: string | number, chunk: string) => void;
@@ -62,6 +75,7 @@ export type ToolExecutionContext = {
 
 export type ToolExecutionHooks = {
   signal?: AbortSignal;
+  writeFile?: EditorFileWriter;
   onProcessStart?: (processId: string | number, command: string) => void;
   onProcessExit?: (processId: string | number) => void;
   onProcessStdout?: (processId: string | number, chunk: string) => void;

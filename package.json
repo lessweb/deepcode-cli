@@ -33,7 +33,7 @@
     "release:version": "node scripts/version.js",
     "prepare:package": "node scripts/prepare-package.js",
     "prepare:vscode": "node scripts/prepare-vscode.js",
-    "prepare": "husky && npm run build && npm run bundle",
+    "prepare": "husky && npm run build",
     "postinstall": "patch-package --error-on-fail"
   },
   "devDependencies": {

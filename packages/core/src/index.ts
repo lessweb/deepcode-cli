@@ -109,6 +109,7 @@ export type { ToolDefinition, SkillPromptDocument, PromptToolOptions } from "./p
 export { ToolExecutor } from "./tools/executor";
 export type {
   CreateOpenAIClient,
+  EditorFileWriter,
   OpenAIClientResult,
   ToolCall,
   ToolExecutionContext,
@@ -133,7 +134,8 @@ export { handleEditTool } from "./tools/edit-handler";
 export { handleUpdatePlanTool } from "./tools/update-plan-handler";
 export { handleUnderstandImageTool } from "./tools/understand-image-handler";
 export { handleWebSearchTool } from "./tools/web-search-handler";
-export { handleAskUserQuestionTool } from "./tools/ask-user-question-handler";
+export { getCurrentToolCallBatch } from "./common/tool-call-batch";
+export { handleAskUserQuestionTool, parseQuestions as parseUserQuestions } from "./tools/ask-user-question-handler";
 
 // MCP
 export { McpManager } from "./mcp/mcp-manager";

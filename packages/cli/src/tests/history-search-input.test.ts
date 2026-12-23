@@ -79,6 +79,11 @@ async function harness(t: TestContext, busy = false) {
     submissions,
     interrupted: () => interruptions,
     latest: () => frames.at(-1) ?? "",
+    async waitForFrame(pattern: RegExp) {
+      const deadline = Date.now() + 2_000;
+      while (!pattern.test(frames.at(-1) ?? "") && Date.now() < deadline) await flush();
+      assert.match(frames.at(-1) ?? "", pattern);
+    },
     async send(text: string) {
       input.write(text);
       await flush();
@@ -107,7 +112,7 @@ test("reverse search previews, deduplicates, navigates both directions and accep
   await h.send("\x12");
   assert.match(h.latest(), /older needle/);
   await h.send("\x1b[A");
-  assert.match(h.latest(), /disk needle/);
+  await h.waitForFrame(/disk needle/);
   await h.send("\x1b[A");
   assert.match(h.latest(), /disk needle/);
   await h.send("\x13");
@@ -150,7 +155,7 @@ test("no-match Enter stays in search, paste edits only the query, and fresh draf
   await h.send("original");
   await h.send("\x12");
   await h.send("\x1b[200~not found\x1b[201~");
-  assert.match(h.latest(), /no match/);
+  await h.waitForFrame(/no match/);
   assert.match(h.latest(), /original/);
   await h.send("\r");
   assert.match(h.latest(), /reverse-i-search:/);

@@ -231,7 +231,7 @@ Controls whether skills are included during skill scanning. Keys are resolved sk
 
 #### `mcpServers` — MCP Servers
 
-Configuration for MCP (Model Context Protocol) servers. The value is a key-value pair, where the key is the service name and the value is a server configuration object.
+Each key names an MCP (Model Context Protocol) server. For remote servers, set `type` (`http` or `sse`), `url` and optional `headers`. The example and fields below apply to local servers.
 
 ```json
 {

@@ -6,6 +6,7 @@ import * as os from "os";
 import * as path from "path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import sharp from "sharp";
+import lockfile from "proper-lockfile";
 import { GitFileHistory } from "../common/file-history";
 import { clearSessionState } from "../common/state";
 import { getSystemPrompt } from "../prompt";
@@ -5044,6 +5045,30 @@ function createSessionAndMessages(manager: SessionManager, sessionId: string, su
 
   return sessionId;
 }
+
+test("renameSession retries EPERM acquiring the index lock only on Windows", (t) => {
+  setHomeDir(createTempDir("deepcode-lock-home-"));
+  const manager = createSessionManager(createTempDir("deepcode-lock-workspace-"), "lock-test");
+  t.after(() => manager.dispose());
+  const id = createSessionAndMessages(manager, "rename-test", "Before");
+  const denied = Object.assign(new Error("mkdir failed"), { code: "EPERM" });
+  t.mock.method(
+    lockfile,
+    "lockSync",
+    () => {
+      throw denied;
+    },
+    { times: 1 }
+  );
+
+  if (process.platform === "win32") {
+    assert.equal(manager.renameSession(id, "After"), true);
+    assert.equal(manager.getSession(id)?.summary, "After");
+  } else {
+    assert.throws(() => manager.renameSession(id, "After"), denied);
+    assert.equal(manager.getSession(id)?.summary, "Before");
+  }
+});
 
 test("history pages read complete UTF-8 records backwards and keep their boundaries after appends", () => {
   const workspace = createTempDir("deepcode-history-workspace-");

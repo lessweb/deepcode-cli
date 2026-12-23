@@ -87,6 +87,12 @@ deepcode -x -p "总结这个项目" --json
 - `--fork [UUID]`（`-f`）复制指定会话，省略 ID 时复制最近的会话。`--last`、`--resume` 和 `--fork` 互斥。
 - `--json` 和 `--session-id <UUID>` 仅用于 `--exec`。`--session-id` 给新会话指定未使用的 UUID，不能与恢复或复制会话的选项组合。
 
+### 在 IDE 中使用 ACP
+
+如果 IDE 支持 Agent Client Protocol（ACP），在其设置中添加自定义代理，将命令设为 `deepcode`，参数设为 `["acp"]`。打开项目并选择该代理后，IDE 会自动启动 Deep Code。
+
+有关 Zed 配置示例、密钥设置和连接排查，请参阅 [ACP 使用指南](acp.md)。
+
 ## 第一次可以这样问
 
 可以先从只读任务开始：

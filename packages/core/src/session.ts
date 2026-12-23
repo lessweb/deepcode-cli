@@ -6,6 +6,7 @@ import * as os from "os";
 import * as crypto from "crypto";
 import { stripVTControlCharacters } from "node:util";
 import { fileURLToPath, pathToFileURL } from "url";
+import lockfile from "proper-lockfile";
 import matter from "gray-matter";
 import ejs from "ejs";
 import type {
@@ -176,6 +177,10 @@ export function getProjectCode(projectRoot: string): string {
 
 function getLegacyProjectCode(projectRoot: string): string {
   return projectRoot.replace(/[\\/]/g, "-").replace(/:/g, "");
+}
+
+function isWindowsIndexContention(code: string | undefined): boolean {
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
 }
 
 function sanitizeProjectCodePart(value: string): string {
@@ -438,11 +443,14 @@ export type SessionManagerOptions = {
   onAssistantMessage: (message: SessionMessage, shouldConnect: boolean) => void;
   onUserMessage?: (message: SessionMessage) => void;
   onSessionEntryUpdated?: (entry: SessionEntry) => void;
+  onToolStart?: (toolCallId: string) => void;
+  onAssistantDelta?: (part: "content" | "reasoning", text: string) => void;
   onLlmStreamProgress?: (progress: LlmStreamProgress) => void;
   onLlmRetry?: (event: LlmRetryEvent) => void;
   onMcpStatusChanged?: () => void;
   onProcessStdout?: (pid: number, chunk: string) => void;
   loadSharp?: SharpLoader;
+  writeFile?: ToolExecutionHooks["writeFile"];
   nonInteractive?: boolean;
 };
 
@@ -492,6 +500,8 @@ export class SessionManager {
   private readonly onAssistantMessage: (message: SessionMessage, shouldConnect: boolean) => void;
   private readonly onUserMessage?: (message: SessionMessage) => void;
   private readonly onSessionEntryUpdated?: (entry: SessionEntry) => void;
+  private readonly onToolStart?: SessionManagerOptions["onToolStart"];
+  private readonly onAssistantDelta?: SessionManagerOptions["onAssistantDelta"];
   private readonly onLlmStreamProgress?: (progress: LlmStreamProgress) => void;
   private readonly onLlmRetry?: (event: LlmRetryEvent) => void;
   private readonly onMcpStatusChanged?: () => void;
@@ -506,13 +516,17 @@ export class SessionManager {
   private readonly liveProcessKeys = new Set<string>();
   private readonly toolExecutor: ToolExecutor;
   private readonly loadSharp?: SharpLoader;
-  private readonly mcpManager = new McpManager();
+  private readonly writeFile?: ToolExecutionHooks["writeFile"];
+  private readonly mcpManager: McpManager;
   private mcpToolDefinitions: ToolDefinition[] = [];
   private readonly messageConverter: OpenAIMessageConverter;
   private readonly deepSeekFiles = new DeepSeekFileStore();
 
   constructor(options: SessionManagerOptions) {
     this.projectRoot = options.projectRoot;
+    this.mcpManager = new McpManager(options.projectRoot);
+    this.onAssistantDelta = options.onAssistantDelta;
+    this.onToolStart = options.onToolStart;
     this.createOpenAIClient = options.createOpenAIClient;
     this.getResolvedSettings = options.getResolvedSettings;
     this.onAssistantMessage = options.onAssistantMessage;
@@ -524,6 +538,7 @@ export class SessionManager {
     this.onProcessStdout = options.onProcessStdout;
     this.nonInteractive = options.nonInteractive === true;
     this.loadSharp = options.loadSharp;
+    this.writeFile = options.writeFile;
     this.toolExecutor = new ToolExecutor(this.projectRoot, this.createOpenAIClient, this.mcpManager, options.loadSharp);
     this.mcpManager.prepare(this.getResolvedSettings().mcpServers);
     this.messageConverter = new OpenAIMessageConverter({
@@ -923,6 +938,8 @@ export class SessionManager {
       lastSnapshotAt = Date.now();
       this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "update", sessionId, undefined, content);
     };
+    // Tool deltas disable the TUI preview but still belong to this assistant turn.
+    const emitDelta = streamAssistant ? this.onAssistantDelta : undefined;
     const trackText = (value: unknown, source?: "content" | "reasoning") => {
       if (typeof value !== "string" || value.length === 0) {
         return;
@@ -984,12 +1001,14 @@ export class SessionManager {
           const contentDelta = delta.content;
           if (typeof contentDelta === "string") {
             content += contentDelta;
+            if (contentDelta) emitDelta?.("content", contentDelta);
             trackText(contentDelta, "content");
           }
 
           const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
           if (typeof reasoningDelta === "string") {
             reasoningContent += reasoningDelta;
+            if (reasoningDelta) emitDelta?.("reasoning", reasoningDelta);
             trackText(reasoningDelta, "reasoning");
           }
 
@@ -1775,7 +1794,6 @@ ${agentInstructions}
     const originalSummary = userPrompt.text ? userPrompt.text.slice(0, 100) : "[Image Prompt]";
     this.ensureFileHistorySession(sessionId);
     const now = new Date().toISOString();
-    const index = this.loadSessionsIndex();
     const entry: SessionEntry = {
       id: sessionId,
       usingPlus: this.createOpenAIClient().usingPlus === true,
@@ -1795,26 +1813,7 @@ ${agentInstructions}
       planMode: false,
       autoTitlePending: true,
     };
-    index.entries.push(entry);
-    const sortedEntries = index.entries.slice().sort((a, b) => {
-      const aTime = Date.parse(a.updateTime);
-      const bTime = Date.parse(b.updateTime);
-      if (Number.isNaN(aTime) || Number.isNaN(bTime)) {
-        return b.updateTime.localeCompare(a.updateTime);
-      }
-      return bTime - aTime;
-    });
-    const keptEntries = sortedEntries.slice(0, MAX_SESSION_ENTRIES);
-    const keptIds = new Set(keptEntries.map((item) => item.id));
-    const droppedEntries = sortedEntries.filter((item) => !keptIds.has(item.id));
-    index.entries = keptEntries;
-    this.saveSessionsIndex(index);
-    for (const dropped of droppedEntries) {
-      this.cleanupSessionResources(dropped.id, {
-        removeMessages: true,
-        processIds: this.getProcessIds(dropped.processes ?? null),
-      });
-    }
+    this.insertSession(entry);
 
     const promptToolOptions = this.getPromptToolOptions();
     const systemPrompt = getSystemPrompt(this.projectRoot, promptToolOptions);
@@ -2881,29 +2880,33 @@ ${agentInstructions}
     this.saveSessionMessages(sessionId, forkedMessages);
     this.getFileHistory().forkSession(sourceSessionId, sessionId);
 
-    const index = this.loadSessionsIndex();
-    index.entries.push(entry);
-    const sortedEntries = index.entries.slice().sort((a, b) => {
-      const aTime = Date.parse(a.updateTime);
-      const bTime = Date.parse(b.updateTime);
-      if (Number.isNaN(aTime) || Number.isNaN(bTime)) {
-        return b.updateTime.localeCompare(a.updateTime);
-      }
-      return bTime - aTime;
+    this.insertSession(entry);
+    return sessionId;
+  }
+
+  private insertSession(entry: SessionEntry): void {
+    const droppedEntries = this.changeIndex((index) => {
+      index.entries.push(entry);
+      const sortedEntries = index.entries.slice().sort((a, b) => {
+        const aTime = Date.parse(a.updateTime);
+        const bTime = Date.parse(b.updateTime);
+        if (Number.isNaN(aTime) || Number.isNaN(bTime)) {
+          return b.updateTime.localeCompare(a.updateTime);
+        }
+        return bTime - aTime;
+      });
+      const keptEntries = sortedEntries.slice(0, MAX_SESSION_ENTRIES);
+      const keptIds = new Set(keptEntries.map((item) => item.id));
+      const droppedEntries = sortedEntries.filter((item) => !keptIds.has(item.id));
+      index.entries = keptEntries;
+      return droppedEntries;
     });
-    const keptEntries = sortedEntries.slice(0, MAX_SESSION_ENTRIES);
-    const keptIds = new Set(keptEntries.map((item) => item.id));
-    const droppedEntries = sortedEntries.filter((item) => !keptIds.has(item.id));
-    index.entries = keptEntries;
-    this.saveSessionsIndex(index);
     for (const dropped of droppedEntries) {
       this.cleanupSessionResources(dropped.id, {
         removeMessages: true,
         processIds: this.getProcessIds(dropped.processes ?? null),
       });
     }
-
-    return sessionId;
   }
 
   /**
@@ -2914,15 +2917,11 @@ ${agentInstructions}
    * Returns true if the session was found and deleted, false otherwise.
    */
   deleteSession(sessionId: string): boolean {
-    const index = this.loadSessionsIndex();
-    const targetEntry = index.entries.find((entry) => entry.id === sessionId) ?? null;
-    const nextEntries = index.entries.filter((entry) => entry.id !== sessionId);
-    if (nextEntries.length === index.entries.length) {
-      return false;
-    }
-
-    index.entries = nextEntries;
-    this.saveSessionsIndex(index);
+    const targetEntry = this.changeIndex((index) => {
+      const position = index.entries.findIndex((entry) => entry.id === sessionId);
+      return position < 0 ? null : index.entries.splice(position, 1)[0];
+    });
+    if (!targetEntry) return false;
     this.cleanupSessionResources(sessionId, {
       removeMessages: true,
       processIds: this.getProcessIds(targetEntry?.processes ?? null),
@@ -2973,16 +2972,13 @@ ${agentInstructions}
     if (!trimmed) {
       return false;
     }
-    const entry = this.getSession(sessionId);
-    if (!entry) {
-      return false;
-    }
-    this.updateSessionEntry(sessionId, (existing) => ({
-      ...existing,
-      summary: trimmed,
-      updateTime: new Date().toISOString(),
-    }));
-    return true;
+    return (
+      this.updateSessionEntry(sessionId, (existing) => ({
+        ...existing,
+        summary: trimmed,
+        updateTime: new Date().toISOString(),
+      })) !== null
+    );
   }
 
   listSessionMessages(sessionId: string): SessionMessage[] {
@@ -3308,6 +3304,34 @@ ${agentInstructions}
     }
   }
 
+  // CLI, ACP and VSCode processes can all update the same project index.
+  // Keep the read/modify/rename transaction synchronous and callbacks outside it.
+  private changeIndex<T>(change: (index: SessionsIndex) => T): T {
+    this.ensureProjectDir();
+    const { sessionsIndexPath } = this.getProjectStorage();
+    const deadline = Date.now() + 2000;
+    let unlock;
+    for (;;) {
+      try {
+        unlock = lockfile.lockSync(sessionsIndexPath, { realpath: false });
+        break;
+      } catch (error) {
+        // Windows can deny mkdir while another writer's lock directory is pending deletion.
+        const { code } = error as NodeJS.ErrnoException;
+        if ((code !== "ELOCKED" && !isWindowsIndexContention(code)) || Date.now() >= deadline) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }
+    }
+    try {
+      const index = this.loadSessionsIndex();
+      const result = change(index);
+      if (result !== null) this.saveSessionsIndex(index);
+      return result;
+    } finally {
+      unlock();
+    }
+  }
+
   private saveSessionsIndex(index: SessionsIndex): void {
     const { sessionsIndexPath } = this.getProjectStorage();
     this.ensureProjectDir();
@@ -3319,7 +3343,24 @@ ${agentInstructions}
       })),
       originalPath: this.projectRoot,
     };
-    fs.writeFileSync(sessionsIndexPath, JSON.stringify(normalized, null, 2), "utf8");
+    const tmp = sessionsIndexPath + "." + crypto.randomUUID() + ".tmp";
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), "utf8");
+      // Windows can briefly deny replacement while another process reads the index.
+      // Keep the writer lock and retry the rename without unlinking the original.
+      for (let delay = 10; ; delay *= 2) {
+        try {
+          fs.renameSync(tmp, sessionsIndexPath);
+          break;
+        } catch (error) {
+          const { code } = error as NodeJS.ErrnoException;
+          if (delay > 160 || !isWindowsIndexContention(code)) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+        }
+      }
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
   }
 
   private getSessionMessagesPath(sessionId: string): string {
@@ -3414,16 +3455,14 @@ ${agentInstructions}
   }
 
   private updateSessionEntry(sessionId: string, updater: (entry: SessionEntry) => SessionEntry): SessionEntry | null {
-    const index = this.loadSessionsIndex();
-    const entryIndex = index.entries.findIndex((entry) => entry.id === sessionId);
-    if (entryIndex === -1) {
-      return null;
-    }
-
-    const updated = updater({ ...index.entries[entryIndex] });
-    index.entries[entryIndex] = updated;
-    this.saveSessionsIndex(index);
-    this.onSessionEntryUpdated?.(updated);
+    const updated = this.changeIndex((index) => {
+      const position = index.entries.findIndex((entry) => entry.id === sessionId);
+      if (position === -1) return null;
+      const next = updater({ ...index.entries[position] });
+      index.entries[position] = next;
+      return next;
+    });
+    if (updated) this.onSessionEntryUpdated?.(updated);
     return updated;
   }
 
@@ -3824,6 +3863,7 @@ ${agentInstructions}
       onProcessTimeoutControl: (pid, control) => this.setSessionProcessTimeoutControl(sessionId, pid, control),
       onBackgroundProcessComplete: (completion) => this.addBackgroundProcessCompletionMessage(sessionId, completion),
       onBeforeFileMutation: (filePath) => this.prepareFileMutationCheckpoint(sessionId, filePath),
+      writeFile: this.writeFile,
       onAfterFileMutation: (filePath) => this.recordFileMutationCheckpoint(sessionId, filePath),
       onPluginRateLimitExceeded: (tool) => this.recordPluginRateLimitExceeded(sessionId, tool),
       onLoadSkill: (skillName) => this.loadSkillForToolBatch(sessionId, skillName, loadedSkillNames),
@@ -3837,6 +3877,7 @@ ${agentInstructions}
     for (const toolCall of parsedToolCalls) {
       if (hooks.shouldStop?.()) break;
       const blockedResult = buildPermissionToolExecution(toolCall, options);
+      if (!blockedResult) this.onToolStart?.(toolCall.id);
       const executions = blockedResult
         ? [blockedResult]
         : await this.toolExecutor.executeToolCalls(sessionId, [toolCall], {

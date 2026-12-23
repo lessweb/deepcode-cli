@@ -231,7 +231,7 @@ Deep Code 支持最新的[DeepSeek官方网页搜索API](https://api-docs.deepse
 
 #### `mcpServers` — MCP 服务器
 
-MCP（Model Context Protocol）服务器配置。值是键值对，键为服务名称，值为服务器配置对象。
+每个键对应一个 MCP（Model Context Protocol）服务。远程服务使用 `type`（`http` 或 `sse`）、`url` 和可选的 `headers`。下面的示例和字段适用于本地服务。
 
 ```json
 {

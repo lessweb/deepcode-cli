@@ -104,7 +104,15 @@ async function harness(t: TestContext, busy = false, tty = true) {
     submissions,
     writes,
     editorChanges,
-    flush,
+    async waitForEditorExit() {
+      const deadline = Date.now() + 2_000;
+      while ((editorChanges.at(-1)?.running !== false || !rawMode) && Date.now() < deadline) {
+        await setTimeout(10);
+      }
+      assert.equal(editorChanges.at(-1)?.running, false);
+      assert.equal(rawMode, true);
+      await app.waitUntilRenderFlush();
+    },
     latest: () => stripTerminalControls(writes.filter((s) => stripTerminalControls(s).trim()).at(-1) ?? ""),
     rawMode: () => rawMode,
     async send(text: string) {
@@ -132,7 +140,7 @@ test("Ctrl+G edits busy input, suspends terminal output, restores modes and supp
   await h.update({ busy: false, screenWidth: 80 });
   assert.equal(h.writes.length, count, "no output while vim owns the terminal, even on resize");
   h.edits[0].finish("编辑\nnext\n");
-  await h.flush();
+  await h.waitForEditorExit();
   assert.equal(h.rawMode(), true);
   assert.equal(fs.existsSync(path.dirname(h.edits[0].file)), false);
   assert.equal(h.submissions.length, 0);
@@ -153,10 +161,10 @@ test("empty input can open vim and a saved empty file clears the draft", async (
   await h.send("\x07");
   assert.equal(h.edits[0].seed, "");
   h.edits[0].finish("hello\n");
-  await h.flush();
+  await h.waitForEditorExit();
   await h.send("\x07");
   h.edits[1].finish("");
-  await h.flush();
+  await h.waitForEditorExit();
   await h.send("\r");
   assert.equal(h.submissions.length, 0);
   await h.send("new");
@@ -170,11 +178,11 @@ test("unchanged and failed editing preserve cursor and draft", async (t) => {
   await h.send("\x1b[D");
   await h.send("\x07");
   h.edits[0].finish();
-  await h.flush();
+  await h.waitForEditorExit();
   await h.send("!");
   await h.send("\x07");
   h.edits[1].finish("lost", 1);
-  await h.flush();
+  await h.waitForEditorExit();
   assert.match(h.latest(), /Could not edit in vim/);
   assert.equal(h.rawMode(), true);
   await h.send("?");
@@ -199,7 +207,7 @@ test("long pastes expand for vim, keep attachments and remain undoable in queue 
   await h.send("\x07");
   assert.equal(h.edits[0].seed, "prefix " + original);
   h.edits[0].finish("edited\n");
-  await h.flush();
+  await h.waitForEditorExit();
   assert.equal(h.editorChanges.at(-1)?.draft?.planMode, true);
   assert.equal(h.editorChanges.at(-1)?.draft?.selectedSkills?.[0].name, "test");
   assert.deepEqual(h.editorChanges.at(-1)?.draft?.imageUrls, ["data:image/png;base64,test"]);
@@ -238,7 +246,7 @@ test("file completion releases its input listener while vim edits the prompt", a
   assert.equal(h.edits.length, 1);
   assert.equal(h.edits[0].seed, "@");
   h.edits[0].finish("file reference\n");
-  await h.flush();
+  await h.waitForEditorExit();
   await h.send("\r");
   assert.equal(h.submissions[0].text, "file reference");
 });

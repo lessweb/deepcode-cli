@@ -32,13 +32,31 @@ Add `mcpServers` to project settings (`.deepcode/settings.json`) or user setting
 }
 ```
 
-### Configuration Fields
+### Local Server Fields
 
 | Field     | Type     | Required | Description                                                                                                                                                        |
 | --------- | -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `command` | string   | Yes      | Path or command of the MCP server executable (e.g., `npx`, `node`, `python`). When the command is `npx`, Deep Code automatically prepends `-y` to the arguments. |
 | `args`    | string[] | No       | List of arguments to pass to the command                                                                                                                           |
 | `env`     | object   | No       | Environment variables (e.g., API keys) to pass to the MCP server process                                                                                           |
+
+### Remote Servers
+
+Use `"type": "http"` for Streamable HTTP or `"type": "sse"` for SSE. Replace `url` with the server endpoint. If the server requires authentication, set the request headers in `headers`. Keep credentials out of version control.
+
+```json
+{
+  "mcpServers": {
+    "remote": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+If project and user settings define a remote server with the same name, the project configuration replaces the entire user configuration for that server, including headers.
 
 ## Common MCP Examples
 
