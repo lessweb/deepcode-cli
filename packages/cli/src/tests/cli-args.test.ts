@@ -473,6 +473,53 @@ for (const flag of ["-s", "--settings"]) {
   }
 }
 
+test("acp selects the IDE server and accepts a settings file", async () => {
+  assert.equal((await parseArguments(["acp"])).acp, true);
+  assert.equal((await parseArguments([])).acp, false);
+  assert.equal((await parseArguments(["-p", "acp"])).acp, false);
+  assert.equal((await parseArguments(["--", "acp"])).acp, false);
+  for (const args of [
+    ["acp", "--settings", "custom.json"],
+    ["-s", "custom.json", "acp"],
+  ]) {
+    const parsed = await parseArguments(args);
+    assert.equal(parsed.acp, true);
+    assert.equal(parsed.settingsFile, "custom.json");
+  }
+});
+
+test("acp help and version exit without starting a server", async (t) => {
+  const output: string[] = [];
+  t.mock.method(console, "log", (...args: unknown[]) => output.push(args.join(" ")));
+  assert.equal((await parseArguments(["acp", "--help"])).help, true);
+  assert.match(output.join("\n"), /deepcode acp/);
+  assert.match(output.join("\n"), /--settings/);
+  assert.doesNotMatch(output.join("\n"), /--exec|--resume|Inside the TUI/);
+  assert.equal((await parseArguments(["acp", "--version"])).version, true);
+});
+
+test("acp rejects conversation options, unrelated modes and invalid settings", async () => {
+  await withMockedExit(async () => {
+    for (const flags of [
+      ["--exec", "-p", "hi"],
+      ["--prompt", "hi"],
+      ["hi"],
+      ["--", "hi"],
+      ["--resume"],
+      ["--fork"],
+      ["--last"],
+      ["--session-id", "x"],
+      ["--json"],
+      ["--plus"],
+      ["--doctor"],
+      ["--settings"],
+      ["-s", "  "],
+    ]) {
+      await assert.rejects(parseArguments(["acp", ...flags]), /process.exit\(1\)/);
+    }
+  });
+});
+
 test("--doctor accepts only an optional settings input", async () => {
   const parsed = await parseArguments(["--doctor", "-s", "custom.json"]);
   assert.equal(parsed.doctor, true);

@@ -6,9 +6,8 @@ import {
   ensureParentDirectory,
   hasFileChangedSinceState,
   normalizeContent,
-  newFileLineEnding,
   readTextFileWithMetadata,
-  writeTextFile,
+  writeToolFile,
 } from "../common/file-utils";
 import { executeValidatedTool } from "../common/validate";
 import {
@@ -103,15 +102,12 @@ export async function handleWriteTool(
         ensureParentDirectory(filePath);
 
         const existingMetadata = existingFile ? readTextFileWithMetadata(filePath) : null;
-        const encoding = existingMetadata?.encoding ?? "utf8";
-        const lineEndings = existingMetadata?.lineEndings ?? newFileLineEnding(filePath);
-        const diff = buildFileDiff(filePath, existingMetadata?.content ?? null, normalizedContent);
-        context.signal?.throwIfAborted();
-        context.onBeforeFileMutation?.(filePath);
-        context.signal?.throwIfAborted();
-        const bytes = writeTextFile(filePath, normalizedContent, encoding, lineEndings);
-        context.onAfterFileMutation?.(filePath);
-        const freshMetadata = readTextFileWithMetadata(filePath);
+        const content =
+          existingMetadata?.content.startsWith("\uFEFF") && !normalizedContent.startsWith("\uFEFF")
+            ? "\uFEFF" + normalizedContent
+            : normalizedContent;
+        const diff = buildFileDiff(filePath, existingMetadata?.content ?? null, content);
+        const { bytes, freshMetadata } = await writeToolFile(filePath, content, existingMetadata, context);
 
         recordFileState(
           context.sessionId,

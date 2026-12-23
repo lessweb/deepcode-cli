@@ -557,7 +557,8 @@ test("resolveSettingsSources merges MCP env with documented priority", () => {
     }
   );
 
-  assert.equal(resolved.mcpServers?.github?.command, "python");
+  assert.ok(resolved.mcpServers?.github && "command" in resolved.mcpServers.github);
+  assert.equal(resolved.mcpServers.github.command, "python");
   assert.deepEqual(resolved.mcpServers?.github?.args, ["user-server.js"]);
   assert.deepEqual(resolved.mcpServers?.github?.env, {
     MCP_GITHUB_PERSONAL_ACCESS_TOKEN: "system-global",

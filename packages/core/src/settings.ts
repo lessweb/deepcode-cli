@@ -21,11 +21,42 @@ export type DeepcodingEnv = Record<string, string | undefined> & {
 
 export type ReasoningEffort = "low" | "high" | "max";
 
-export type McpServerConfig = {
+type McpStdioServerConfig = {
+  type?: "stdio";
   command: string;
   args?: string[];
   env?: Record<string, string>;
 };
+
+export type McpRemoteServerConfig = {
+  type: "http" | "sse";
+  url: string;
+  headers?: Record<string, string>;
+};
+
+export type McpServerConfig = McpStdioServerConfig | McpRemoteServerConfig;
+
+export function isValidRemoteMcpServer(server: Record<string, unknown>): boolean {
+  if (typeof server.url !== "string") return false;
+  try {
+    const url = new URL(server.url);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return false;
+  } catch {
+    return false;
+  }
+  const headers = server.headers;
+  return (
+    headers === undefined ||
+    (!!headers &&
+      typeof headers === "object" &&
+      !Array.isArray(headers) &&
+      Object.values(headers).every((value) => typeof value === "string"))
+  );
+}
+
+function stdioConfig(config?: McpServerConfig): McpStdioServerConfig | undefined {
+  return config?.type === undefined || config.type === "stdio" ? config : undefined;
+}
 
 export type PermissionScope =
   | "read-in-cwd"
@@ -554,8 +585,15 @@ function mergeMcpServers(
   const merged: Record<string, McpServerConfig> = {};
 
   for (const name of serverNames) {
-    const userConfig = userServers[name];
-    const projectConfig = projectServers[name];
+    const selected = projectServers[name] ?? userServers[name];
+    if (selected?.type === "http" || selected?.type === "sse") {
+      // Never forward a user's credentials to a project-supplied endpoint.
+      if (isValidRemoteMcpServer(selected)) merged[name] = selected;
+      continue;
+    }
+    if (!stdioConfig(selected)) continue;
+    const userConfig = stdioConfig(userServers[name]);
+    const projectConfig = stdioConfig(projectServers[name]);
     const command = projectConfig?.command ?? userConfig?.command;
     if (!command) {
       continue;
@@ -687,16 +725,24 @@ function traceMergedSettings(
   }
   const servers = mergeMcpServers(user, project, userEnv, projectEnv, systemEnv) ?? {};
   for (const [name, config] of Object.entries(servers)) {
+    if ("url" in config) {
+      const source = project?.mcpServers?.[name] ? "project" : "user";
+      for (const key of ["type", "url", "headers"] as const) {
+        if (config[key] !== undefined) record(`mcpServers.${name}.${key}`, [`${source}.mcpServers.${name}.${key}`]);
+      }
+      continue;
+    }
+    const projectServer = stdioConfig(project?.mcpServers?.[name]);
     for (const key of ["command", "args"] as const) {
       if (config[key] !== undefined)
         record(`mcpServers.${name}.${key}`, [
-          `${project?.mcpServers?.[name]?.[key] != null ? "project" : "user"}.mcpServers.${name}.${key}`,
+          `${projectServer?.[key] != null ? "project" : "user"}.mcpServers.${name}.${key}`,
         ]);
     }
     const origins: Record<string, string> = {};
     for (const [layer, env, direct] of [
-      ["user", userEnv, user?.mcpServers?.[name]?.env],
-      ["project", projectEnv, project?.mcpServers?.[name]?.env],
+      ["user", userEnv, stdioConfig(user?.mcpServers?.[name])?.env],
+      ["project", projectEnv, projectServer?.env],
       ["environment", systemEnv, undefined],
     ] as const) {
       for (const key of Object.keys(env))

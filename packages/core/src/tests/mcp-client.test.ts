@@ -92,6 +92,24 @@ test("ToolExecutor propagates MCP cancellation instead of returning a tool error
   await rejected;
 });
 
+test("MCP launches in its project and redacts credentials in startup errors", async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "mcp-cwd-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(root, "probe.cjs"),
+    'process.stderr.write("bad key " + process.env.API_KEY);process.exitCode=1;'
+  );
+  const manager = new McpManager(root);
+  t.after(() => manager.disconnect());
+  await manager.initialize({
+    probe: { command: process.execPath, args: ["probe.cjs"], env: { API_KEY: "credential" } },
+  });
+  const [status] = manager.getStatus();
+  assert.equal(status.status, "failed");
+  assert.match(status.error!, /bad key/);
+  assert.doesNotMatch(status.error!, /credential/);
+});
+
 test("createMcpSpawnSpec keeps non-Windows MCP launches shell-free", () => {
   assert.deepEqual(createMcpSpawnSpec("npx", ["-y", "@playwright/mcp@latest"], "darwin"), {
     command: "npx",

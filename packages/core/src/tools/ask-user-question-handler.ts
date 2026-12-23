@@ -43,7 +43,9 @@ export async function handleAskUserQuestionTool(
   };
 }
 
-function parseQuestions(raw: unknown): { ok: true; value: AskUserQuestionItem[] } | { ok: false; error: string } {
+export function parseQuestions(
+  raw: unknown
+): { ok: true; value: AskUserQuestionItem[] } | { ok: false; error: string } {
   if (!Array.isArray(raw) || raw.length === 0) {
     return {
       ok: false,

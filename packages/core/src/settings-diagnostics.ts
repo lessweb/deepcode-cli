@@ -5,6 +5,7 @@ import path from "node:path";
 import { validateCompactRetention } from "./common/compaction";
 import {
   resolveSettingsSources,
+  isValidRemoteMcpServer,
   DEFAULT_MODEL,
   DEFAULT_BASE_URL,
   type DeepcodingSettings,
@@ -210,6 +211,23 @@ export function inspectSettings(options: {
     }
     if (isObject(file.value.mcpServers))
       for (const [name, server] of Object.entries(file.value.mcpServers)) {
+        if (isObject(server) && (server.type === "http" || server.type === "sse")) {
+          if (!isValidRemoteMcpServer(server))
+            checks.push({
+              status: "WARN",
+              name: "MCP configuration",
+              detail: `${file.path}: mcpServers.${name} requires an HTTP(S) URL and string header values.`,
+            });
+          continue;
+        }
+        if (isObject(server) && server.type !== undefined && server.type !== "stdio") {
+          checks.push({
+            status: "WARN",
+            name: "MCP configuration",
+            detail: `${file.path}: mcpServers.${name}.type must be stdio, http, or sse.`,
+          });
+          continue;
+        }
         if (
           !isObject(server) ||
           (server.command !== undefined && typeof server.command !== "string") ||

@@ -1,5 +1,11 @@
 import { createHash } from "crypto";
-import { McpClient, type McpToolDefinition, type McpPromptDefinition, type McpResourceDefinition } from "./mcp-client";
+import {
+  McpClient,
+  type McpConnection,
+  type McpToolDefinition,
+  type McpPromptDefinition,
+  type McpResourceDefinition,
+} from "./mcp-client";
 import type { McpServerConfig } from "../settings";
 import type { ToolDefinition } from "../prompt";
 import { prepareMcpInputSchema, type PreparedMcpInputSchema } from "./mcp-schema";
@@ -16,7 +22,7 @@ type McpToolEntry = {
   originalName: string;
   namespacedName: string;
   definition: McpToolDefinition;
-  client: McpClient;
+  client: McpConnection;
 };
 
 export type McpServerStatus = {
@@ -59,20 +65,20 @@ function buildMcpNamespacedName(
 }
 
 export class McpManager {
-  private clients: McpClient[] = [];
+  private clients = new Map<string, McpConnection>();
   private tools: McpToolEntry[] = [];
   private toolSchemas = new WeakMap<McpToolDefinition, PreparedMcpInputSchema>();
   private prompts: Array<{
     serverName: string;
     namespacedName: string;
     definition: McpPromptDefinition;
-    client: McpClient;
+    client: McpConnection;
   }> = [];
   private resources: Array<{
     serverName: string;
     namespacedName: string;
     definition: McpResourceDefinition;
-    client: McpClient;
+    client: McpConnection;
   }> = [];
   private initialized = false;
   private disposed = false;
@@ -81,6 +87,8 @@ export class McpManager {
   private onToolsListChanged: (() => void) | null = null;
   private onStatusChanged: (() => void) | null = null;
   private serverConfigs: Record<string, McpServerConfig> = {};
+
+  constructor(private readonly projectRoot?: string) {}
 
   prepare(servers?: Record<string, McpServerConfig>): void {
     if (!servers || Object.keys(servers).length === 0) return;
@@ -150,38 +158,45 @@ export class McpManager {
     if (this.disposed) return;
 
     // Clean up stale entries from previous connection attempts
-    this.clients = this.clients.filter((c) => c.isConnected());
+    this.clients.get(name)?.disconnect();
+    this.clients.delete(name);
     this.tools = this.tools.filter((t) => t.serverName !== name);
     this.prompts = this.prompts.filter((p) => p.serverName !== name);
     this.resources = this.resources.filter((r) => r.serverName !== name);
 
-    let client: McpClient | null = null;
+    let client: McpConnection | undefined;
     try {
-      client = new McpClient(
-        name,
-        config.command,
-        config.args ?? [],
-        config.env,
-        (method) => {
-          if (method === "notifications/tools/list_changed") {
-            this.refreshServerTools(name, client!).catch(() => {});
-          }
-        },
-        (reason) => {
-          if (!this.disposed && this.serverConfigs[name]) {
-            this.onServerCrash(name, reason);
-          }
+      const onNotification = (method: string) => {
+        if (method === "notifications/tools/list_changed" && client && this.clients.get(name) === client) {
+          this.refreshServerTools(name, client).catch(() => {});
         }
-      );
-      await client.connect(MCP_STARTUP_TIMEOUT_MS);
-      if (this.disposed) {
-        client.disconnect();
-        return;
+      };
+      const onDisconnect = (reason: string) => {
+        if (client && this.clients.get(name) === client) this.onServerCrash(name, reason);
+      };
+      if (config.type === "http" || config.type === "sse") {
+        const { createRemoteClient } = await import("./mcp-remote-client.js");
+        if (this.disposed || this.clients.has(name) || this.serverConfigs[name] !== config) return;
+        client = createRemoteClient(config, onNotification, onDisconnect);
+      } else if ("command" in config) {
+        client = new McpClient(
+          name,
+          config.command,
+          config.args,
+          config.env,
+          onNotification,
+          onDisconnect,
+          this.projectRoot
+        );
+      } else {
+        throw new Error("Invalid MCP server configuration.");
       }
-      this.clients.push(client);
+      this.clients.set(name, client);
+      await client.connect(MCP_STARTUP_TIMEOUT_MS);
+      if (this.clients.get(name) !== client) return;
 
       const serverTools = await client.listTools(MCP_STARTUP_TIMEOUT_MS);
-      if (this.disposed) return;
+      if (this.clients.get(name) !== client) return;
       const toolNamespacedNames: string[] = [];
       const usedToolNames = new Set(this.tools.map((tool) => tool.namespacedName));
       for (const tool of serverTools) {
@@ -203,7 +218,7 @@ export class McpManager {
       } catch {
         // server may not support prompts
       }
-      if (this.disposed) return;
+      if (this.clients.get(name) !== client) return;
       const promptNamespacedNames: string[] = [];
       for (const prompt of serverPrompts) {
         const namespacedName = `mcp__${name}__${prompt.name}`;
@@ -222,7 +237,7 @@ export class McpManager {
       } catch {
         // server may not support resources
       }
-      if (this.disposed) return;
+      if (this.clients.get(name) !== client) return;
       const resourceNamespacedNames: string[] = [];
       for (const resource of serverResources) {
         const namespacedName = `mcp__${name}__${resource.name}`;
@@ -247,8 +262,10 @@ export class McpManager {
         resources: resourceNamespacedNames,
       });
     } catch (err) {
+      if (this.disposed || this.clients.get(name) !== client) return;
+      this.clients.delete(name);
       client?.disconnect();
-      const message = err instanceof Error ? err.message : String(err);
+      const message = !client ? "Invalid MCP server configuration." : err instanceof Error ? err.message : String(err);
       this.setStatus({
         name,
         status: "failed",
@@ -266,7 +283,7 @@ export class McpManager {
 
   private onServerCrash(name: string, reason: string): void {
     if (this.disposed) return;
-    this.clients = this.clients.filter((c) => c.isConnected());
+    this.clients.delete(name);
     this.tools = this.tools.filter((t) => t.serverName !== name);
     this.prompts = this.prompts.filter((p) => p.serverName !== name);
     this.resources = this.resources.filter((r) => r.serverName !== name);
@@ -426,10 +443,10 @@ export class McpManager {
 
   disconnect(): void {
     this.disposed = true;
-    for (const client of this.clients) {
+    for (const client of this.clients.values()) {
       client.disconnect();
     }
-    this.clients = [];
+    this.clients.clear();
     this.tools = [];
     this.prompts = [];
     this.resources = [];
@@ -439,8 +456,9 @@ export class McpManager {
     this.initialized = false;
   }
 
-  private async refreshServerTools(serverName: string, client: McpClient): Promise<void> {
+  private async refreshServerTools(serverName: string, client: McpConnection): Promise<void> {
     const serverTools = await client.listTools(MCP_STARTUP_TIMEOUT_MS);
+    if (this.clients.get(serverName) !== client) return;
     this.tools = this.tools.filter((t) => t.serverName !== serverName);
     const toolNamespacedNames: string[] = [];
     const usedToolNames = new Set(this.tools.map((tool) => tool.namespacedName));

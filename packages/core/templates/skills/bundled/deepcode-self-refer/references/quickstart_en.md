@@ -87,6 +87,12 @@ deepcode -x -p "Summarize this project" --json
 - `--fork [UUID]` (`-f`) copies the specified session or the latest one if the ID is omitted. Choose only one of `--last`, `--resume` and `--fork`.
 - Both `--json` and `--session-id <UUID>` require `--exec`. Use `--session-id` to assign an unused UUID to a new session. It cannot be combined with resume or fork options.
 
+### Use ACP in your IDE
+
+If your IDE supports the Agent Client Protocol (ACP), add a custom agent with `deepcode` as the command and `["acp"]` as the arguments. Open your project and select the agent to start Deep Code.
+
+If you haven't configured an API key, set `DEEPCODE_API_KEY` in the agent's environment. For a DeepCode Plus subscription, run `deepcode --plus` in a terminal to configure your subscription key.
+
 ## Try These First
 
 Start with a read-only task:

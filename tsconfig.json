@@ -32,6 +32,7 @@
   "exclude": ["node_modules", "dist"],
   "references": [
     { "path": "./packages/core" },
+    { "path": "./packages/acp-server" },
     { "path": "./packages/cli" },
     { "path": "./packages/vscode-ide-companion" }
   ]

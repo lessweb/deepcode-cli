@@ -28,6 +28,7 @@ import { ApiKeySetupController } from "./api-key-setup.js";
 import { AttachmentPreviews } from "./attachment-previews.js";
 import { handleWebviewMessage, postUndoState, releaseQueueEdit, refreshSessionHistory } from "./provider.js";
 import { createSharpLoader } from "./sharp-loader.js";
+import { createEditorFileWriter } from "./editor-file-writer.js";
 import { prepareToolDiffContent } from "./tool-diff.js";
 import { buildTrajectory, TrajectoryController, type TrajectoryPanel, type TrajectorySnapshot } from "./trajectory.js";
 
@@ -61,6 +62,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     let preview: { sessionId?: string; content: string; html: string } | undefined;
     this.sessionManager = new SessionManager({
       projectRoot: this.getWorkspaceRoot(),
+      writeFile: createEditorFileWriter(vscode),
       loadSharp: createSharpLoader({
         workspaceRoot: this.getWorkspaceRoot(),
         storageRoot: context.globalStorageUri.fsPath,

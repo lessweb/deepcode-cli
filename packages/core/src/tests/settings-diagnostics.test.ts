@@ -174,3 +174,32 @@ test("doctor recognizes history settings, traces overrides, and reports invalid 
   f.write(f.project, { history: { maxBytes: -1 } });
   assert.ok(inspectSettings(f).checks.some((check) => check.name === "History settings" && check.status === "FAIL"));
 });
+
+test("remote MCP configuration replaces endpoints without carrying credentials between layers", (t) => {
+  const f = fixture(t);
+  f.write(f.user, {
+    mcpServers: {
+      remote: { type: "http", url: "https://example.com/mcp", headers: { Authorization: "Bearer secret" } },
+      inherited: { type: "http", url: "https://example.com/another", headers: { Authorization: "Bearer secret" } },
+      local: { command: "node", args: ["user.js"] },
+    },
+  });
+  f.write(f.project, {
+    mcpServers: {
+      remote: { type: "sse", url: "https://project.example.com/sse" },
+      local: { type: "http", url: "https://project.example.com/mcp" },
+      invalid: { type: "sse", url: "file:///invalid" },
+      badHeader: { type: "http", url: "http://127.0.0.1", headers: { X: 42 } },
+    },
+  });
+  const { settings, trace, checks } = inspectSettings(f);
+  assert.deepEqual(settings?.mcpServers, {
+    remote: { type: "sse", url: "https://project.example.com/sse" },
+    inherited: { type: "http", url: "https://example.com/another", headers: { Authorization: "Bearer secret" } },
+    local: { type: "http", url: "https://project.example.com/mcp" },
+  });
+  assert.deepEqual(trace.sources["mcpServers.remote.url"], ["project.mcpServers.remote.url"]);
+  assert.deepEqual(trace.sources["mcpServers.inherited.headers"], ["user.mcpServers.inherited.headers"]);
+  assert.equal(checks.filter(({ name }) => name === "MCP configuration").length, 2);
+  assert.doesNotMatch(JSON.stringify({ trace, checks }), /secret/);
+});
