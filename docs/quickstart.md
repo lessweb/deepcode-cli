@@ -91,7 +91,7 @@ deepcode -x -p "总结这个项目" --json
 
 如果 IDE 支持 Agent Client Protocol（ACP），在其设置中添加自定义代理，将命令设为 `deepcode`，参数设为 `["acp"]`。打开项目并选择该代理后，IDE 会自动启动 Deep Code。
 
-如果还没有配置密钥，可以在代理的环境变量中设置 `DEEPCODE_API_KEY`。使用 DeepCode Plus 订阅时，可在终端运行 `deepcode --plus` 配置订阅密钥。
+有关 Zed 配置示例、密钥设置和连接排查，请参阅 [ACP 使用指南](acp.md)。
 
 ## 第一次可以这样问
 

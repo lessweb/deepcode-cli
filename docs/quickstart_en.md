@@ -91,7 +91,7 @@ deepcode -x -p "Summarize this project" --json
 
 If your IDE supports the Agent Client Protocol (ACP), add a custom agent with `deepcode` as the command and `["acp"]` as the arguments. Open your project and select the agent to start Deep Code.
 
-If you haven't configured an API key, set `DEEPCODE_API_KEY` in the agent's environment. For a DeepCode Plus subscription, run `deepcode --plus` in a terminal to configure your subscription key.
+See the [ACP guide](acp_en.md) for a Zed configuration example, credentials and troubleshooting.
 
 ## Try These First
 
