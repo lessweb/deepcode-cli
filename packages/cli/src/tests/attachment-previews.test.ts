@@ -88,15 +88,15 @@ async function nativeTerminal(t: TestContext, element: React.ReactElement, proto
 test("preview switches between graphics and placeholders at 42 available columns", async (t) => {
   const urls = [await imageUrl()];
   const h = await nativeTerminal(t, React.createElement(AttachmentPreviews, { urls, width: 41 }));
-  assert.match(h.output(), /\[image #1 \(800×600\)\]/);
+  await h.waitForOutput(/\[image #1 \(800×600\)\]/);
   assert.doesNotMatch(h.output(), /\x1b_Ga=T/);
   h.clear();
   await h.rerender(React.createElement(AttachmentPreviews, { urls, width: 42 }));
-  assert.match(h.output(), /\x1b_Ga=T/);
+  await h.waitForOutput(/\x1b_Ga=T/);
   assert.doesNotMatch(h.output(), /DC[a-f0-9]{10}[0-9a-z]+X/);
   h.clear();
   await h.rerender(React.createElement(AttachmentPreviews, { urls, width: 41 }));
-  assert.match(h.output(), /\x1b_Ga=d/);
+  await h.waitForOutput(/\x1b_Ga=d/);
   // The label is unchanged, so incremental rendering leaves its existing row intact.
   assert.doesNotMatch(h.output(), /\x1b_Ga=T/);
 });
@@ -107,7 +107,7 @@ test("iTerm2 preview uses its native protocol and can be removed", async (t) => 
     React.createElement(AttachmentPreviews, { urls: [await imageUrl()], width: 80 }),
     "iTerm.app"
   );
-  assert.match(h.output(), /\x1b\]1337;File=/);
+  await h.waitForOutput(/\x1b\]1337;File=/);
   h.clear();
   await h.rerender(React.createElement(Text, null, "input"));
   assert.doesNotMatch(h.output(), /1337;File=/);
@@ -205,7 +205,9 @@ test("static transcript waits for thumbnails, preserves order and does not dupli
     contentParams: null,
   };
   const h = await nativeTerminal(t, React.createElement(PreparedTranscript, { messages: [message, reply] }));
+  await h.waitForOutput(/reply/);
   const output = h.output();
+  assert.match(output, /my picture/);
   assert.ok(output.indexOf("my picture") < output.indexOf("\x1b_Ga=T"));
   assert.ok(output.indexOf("\x1b_Ga=T") < output.indexOf("reply"));
   assert.equal([...output.matchAll(/\x1b_Ga=T/g)].length, 1);
@@ -256,7 +258,7 @@ test("Ctrl+O prioritizes text at the cursor, then previews attachments; submit r
   const h = await terminal(t, React.createElement(PromptInput, props));
   assert.doesNotMatch(h.frame(), /\[image #/);
   await h.send("\x0f");
-  assert.match(h.frame(), /\[image #1 \(800×600\)\]/);
+  await h.waitForFrame(/\[image #1 \(800×600\)\]/);
   assert.match(h.frame(), /\[image #2 \(800×600\)\]/);
   assert.equal(outputToggles, 0);
   await h.send("\x0f");
@@ -328,12 +330,12 @@ test("replaying static messages after resize prepares images at the new width", 
     updateTime: "",
   };
   const h = await nativeTerminal(t, React.createElement(PreparedTranscript, { messages: [message], width: 44 }));
-  assert.match(h.output(), /\[image #1 \(800×600\)\]/);
+  await h.waitForOutput(/\[image #1 \(800×600\)\]/);
   assert.doesNotMatch(h.output(), /a=T/);
   await h.rerender(React.createElement(PreparedTranscript, { messages: [], width: 80, generation: 1 }));
   h.clear();
   await h.rerender(React.createElement(PreparedTranscript, { messages: [message], width: 80, generation: 1 }));
-  assert.match(h.output(), /a=T/);
+  await h.waitForOutput(/a=T/);
 });
 
 for (const protocol of ["kitty", "iTerm.app"]) {
@@ -508,7 +510,7 @@ for (const protocol of ["kitty", "iTerm.app"]) {
       );
     }
     const h = await nativeTerminal(t, React.createElement(PreviewFrame, { tick: 0 }), protocol);
-    assert.match(h.output(), /a=T|1337;File=/);
+    await h.waitForOutput(/a=T|1337;File=/);
     h.clear();
     await h.rerender(React.createElement(PreviewFrame, { tick: 1 }));
     assert.match(h.output(), /Thinking 1/);

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
@@ -64,6 +65,10 @@ export async function terminal(
   await flush();
   return {
     frame: () => frame,
+    async waitForFrame(pattern: RegExp) {
+      for (let attempt = 0; attempt < 50 && !pattern.test(frame); attempt++) await flush();
+      assert.match(frame, pattern);
+    },
     rawFrame: () => rawFrame,
     rawMode: () => rawMode,
     screen,
