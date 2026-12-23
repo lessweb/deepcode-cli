@@ -11,6 +11,8 @@ const testFiles = ["session.test.ts", ...globSync("*.test.ts", { cwd: __dirname,
 const result = spawnSync(process.execPath, ["--import", "tsx", "--test", "--test-concurrency=2", ...testFiles], {
   stdio: "inherit",
   cwd: __dirname,
+  // Shell startup files can take longer than the deadlines under test.
+  env: { ...process.env, BASH_ENV: "/dev/null", ZDOTDIR: __dirname },
 });
 
 process.exit(result.status ?? 1);

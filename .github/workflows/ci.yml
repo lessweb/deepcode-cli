@@ -42,7 +42,8 @@ jobs:
         os:
           - ubuntu-latest
           - windows-latest
-          - macos-latest
+          # macos-latest (ARM64) runs repeatedly expired in the hosted runner queue.
+          - macos-26-intel
         node-version:
           - "22"
           - "24"
