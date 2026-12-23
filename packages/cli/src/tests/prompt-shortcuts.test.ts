@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import React from "react";
 import { Box, Static, renderToString } from "ink";
@@ -34,7 +38,8 @@ function prompt(overrides: Partial<React.ComponentProps<typeof PromptInput>> = {
 test("empty prompt toggles shortcuts below the input without changing the draft or undo history", async (t) => {
   const submissions: PromptSubmission[] = [];
   const h = await terminal(t, prompt({ onSubmit: (s) => void submissions.push(s) }), 120);
-  assert.match(h.frame(), /ctrl\+d exit · \? shortcuts/);
+  assert.match(h.frame(), / · \/ commands · \? shortcuts/);
+  assert.doesNotMatch(h.frame(), /enter send|shift\+enter newline|@ files|ctrl\+d exit/);
   await h.send("dra");
   await h.send("ft");
   await h.send("\x15"); // Ctrl+U
@@ -48,6 +53,50 @@ test("empty prompt toggles shortcuts below the input without changing the draft 
   await h.send("?");
   await h.send("\r");
   assert.equal(submissions[0]?.text, "draft?");
+});
+
+test("the footer refreshes the current branch after a task and omits detached HEAD", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-branch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "core.hooksPath=disabled-hooks", ...args], { cwd: root, env });
+  const projectRoot = path.join(root, "project");
+  fs.mkdirSync(projectRoot);
+  const h = await terminal(t, prompt({ projectRoot }), 120);
+  await h.waitForFrame(/project · \/ commands · \? shortcuts/);
+
+  h.rerender(prompt({ projectRoot, busy: true }));
+  await h.waitForFrame(/enter queue/);
+  git("init", "-q", "-b", "initial");
+  h.rerender(prompt({ projectRoot }));
+  await h.waitForFrame(/project ⎇ initial · \/ commands · \? shortcuts/);
+
+  h.rerender(prompt({ projectRoot, busy: true }));
+  await h.waitForFrame(/enter queue/);
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "commit",
+    "--allow-empty",
+    "--no-gpg-sign",
+    "-m",
+    "test"
+  );
+  git("checkout", "-q", "-b", "feature/test");
+  h.rerender(prompt({ projectRoot }));
+  await h.waitForFrame(/project ⎇ feature\/test · \/ commands · \? shortcuts/);
+  h.rerender(prompt({ projectRoot, screenWidth: 42 }));
+  await h.waitForFrame(/…oject ⎇ …\/test · \/ commands · \? shortcuts/);
+
+  h.rerender(prompt({ projectRoot, busy: true }));
+  await h.waitForFrame(/enter queue/);
+  git("checkout", "-q", "--detach");
+  h.rerender(prompt({ projectRoot }));
+  await h.waitForFrame(/project · \/ commands · \? shortcuts/);
+  assert.doesNotMatch(h.frame(), /⎇/);
 });
 
 test("typing dismisses shortcuts and preserves literal question marks", async (t) => {

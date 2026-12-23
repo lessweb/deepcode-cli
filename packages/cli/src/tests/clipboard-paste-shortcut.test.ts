@@ -106,7 +106,7 @@ for (const environment of environments) {
     assert.equal(getClipboardPasteShortcutLabel(platform), label);
   });
 
-  test(`${name}: help, welcome tips and prompt footer show ${label}`, async (t) => {
+  test(`${name}: help and welcome tips show ${label} while the prompt footer omits it`, async (t) => {
     mockEnvironment(t, environment);
 
     assert.equal(getClipboardPasteShortcutLabel(), label);
@@ -142,9 +142,8 @@ for (const environment of environments) {
         { columns: 160 }
       )
     );
-    assert.ok(footer.includes(`${label.toLowerCase()} image`), footer);
-    if (!ctrl) assert.ok(!footer.includes("ctrl+v image"), footer);
-    if (!alt) assert.ok(!footer.includes("alt+v image"), footer);
+    assert.match(footer, /\/ commands · \? shortcuts/);
+    assert.doesNotMatch(footer, /(?:ctrl|alt)\+v image/);
 
     // Reload the module so its static help text uses the simulated platform.
     const moduleUrl = new URL(`../cli-args.ts?image-paste-platform=${name}`, import.meta.url).href;

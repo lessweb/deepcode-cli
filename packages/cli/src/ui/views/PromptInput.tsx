@@ -1,5 +1,6 @@
 import { isBusyCommandAllowed } from "../core/slash-commands";
 import { useHistorySearch, isHistorySearchShortcut } from "../hooks/useHistorySearch";
+import { usePromptFooter } from "../hooks/usePromptFooter";
 import { historySearchFooter, historyMatchRange } from "../core/history-search-display";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useApp, useStdin, useStdout } from "ink";
@@ -55,7 +56,7 @@ import {
 import type { FileMentionItem } from "../core/file-mentions";
 import { readClipboardHtmlAsync, readClipboardImageAsync, writeClipboardTextAsync } from "../core/clipboard";
 import { htmlToMarkdown } from "../core/html-to-markdown";
-import { getClipboardPasteShortcutLabel, isClipboardPasteShortcut } from "../../utils/clipboard-paste-shortcut";
+import { isClipboardPasteShortcut } from "../../utils/clipboard-paste-shortcut";
 import {
   useTerminalInput,
   usePasteHandling,
@@ -139,21 +140,6 @@ type Props = {
 };
 
 const PROMPT_PREFIX_WIDTH = 2;
-
-function promptHints(width: number, pasteHint: string): string {
-  const hints = [
-    "enter send",
-    "shift+enter newline",
-    "@ files",
-    `${getClipboardPasteShortcutLabel().toLowerCase()} image`,
-    "/ commands",
-    "ctrl+d exit",
-  ];
-  // Keep the shortcuts entry visible without cutting another hint in half.
-  const suffix = `${pasteHint} · ? shortcuts`;
-  while (hints.length && hints.join(" · ").length + suffix.length > width) hints.pop();
-  return hints.length ? hints.join(" · ") + suffix : "? shortcuts";
-}
 
 const PromptPrefixLine = React.memo(function PromptPrefixLine(): React.ReactElement {
   return (
@@ -310,13 +296,14 @@ export const PromptInput = React.memo(function PromptInput({
     loadingText && loadingText.trim()
       ? `${loadingText}${processOrPasteHint}`
       : `enter queue · esc interrupt${processOrPasteHint}`;
+  const promptFooter = usePromptFooter(projectRoot, busy, screenWidth);
   const footerText = statusMessage
     ? statusMessage
     : editingQueuedMessage
       ? "enter save · esc cancel"
       : busy
         ? busyStatusText
-        : promptHints(screenWidth, pasteHint);
+        : promptFooter;
   const menuOpen =
     showMenu ||
     showSkillsDropdown ||
