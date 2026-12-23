@@ -54,7 +54,7 @@ for (const hasProject of [true, false]) {
       t.mock.restoreAll();
       syncBuiltinESMExports();
       process.env = env;
-      fs.rmSync(root, { recursive: true, force: true });
+      return fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
     });
     assert.match(h.frame(), /deepseek-v4-pro/);
     await h.send("/model");

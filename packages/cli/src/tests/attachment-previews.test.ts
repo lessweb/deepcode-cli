@@ -441,7 +441,7 @@ for (const protocol of ["kitty", "iTerm.app"]) {
       t.mock.restoreAll();
       syncBuiltinESMExports();
       process.env = originalEnv;
-      fs.rmSync(root, { recursive: true, force: true });
+      await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
     });
     const running = manager.createSession({
       text: "Describe this picture",
@@ -582,7 +582,7 @@ for (const protocol of ["kitty", "iTerm.app", "unknown"]) {
       t.mock.restoreAll();
       syncBuiltinESMExports();
       process.env = originalEnv;
-      fs.rmSync(root, { recursive: true, force: true });
+      return fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
     });
     const lastCursorVisibility = () => [...h.output().matchAll(/\x1b\[\?25([hl])/g)].at(-1)?.[1];
     assert.equal(lastCursorVisibility(), "h", "the empty input must initially have a visible cursor");

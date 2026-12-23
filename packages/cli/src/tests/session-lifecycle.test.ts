@@ -61,7 +61,7 @@ async function harness(
     t.mock.restoreAll();
     syncBuiltinESMExports();
     process.env = originalEnv;
-    fs.rmSync(root, { recursive: true, force: true });
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
   });
   return {
     ...h,

@@ -27,7 +27,7 @@ function setup(t: TestContext) {
     t.mock.restoreAll();
     syncBuiltinESMExports();
     process.env = env;
-    fs.rmSync(root, { recursive: true, force: true });
+    return fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
   });
   const app = (key = 0, initialPrompt?: string) =>
     React.createElement(AppContainer, {

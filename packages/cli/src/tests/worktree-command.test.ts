@@ -11,7 +11,7 @@ import App from "../ui/views/App";
 import { terminal } from "./terminal-helper";
 
 test("/worktree filters sessions, selects, deletes and creates checkouts", async (t) => {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-picker-")));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-picker-")));
   const root = path.join(home, "source");
   const linked = path.join(home, "other checkout");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "pipe" });
@@ -39,7 +39,7 @@ test("/worktree filters sessions, selects, deletes and creates checkouts", async
   t.after(() => {
     t.mock.restoreAll();
     syncBuiltinESMExports();
-    fs.rmSync(home, { recursive: true, force: true });
+    return fs.promises.rm(home, { recursive: true, force: true, maxRetries: 6 });
   });
   async function open() {
     await h.send("/worktree");

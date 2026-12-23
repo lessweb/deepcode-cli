@@ -8,7 +8,7 @@ import { getProjectCode, SessionManager } from "../session";
 import { getSourceRoot } from "../worktrees";
 
 function fixture(t: TestContext) {
-  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-worktrees-")));
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "deepcode-worktrees-")));
   const source = path.join(home, "source");
   const linked = path.join(home, "external checkout");
   const original = { ...process.env };

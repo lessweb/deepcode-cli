@@ -139,7 +139,7 @@ async function harness(t: TestContext, imageUrls: string[] = []) {
     t.mock.restoreAll();
     syncBuiltinESMExports();
     process.env = originalEnv;
-    fs.rmSync(root, { recursive: true, force: true });
+    return fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
   });
   async function flush() {
     await setTimeout(30);
