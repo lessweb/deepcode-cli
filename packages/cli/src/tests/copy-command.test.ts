@@ -107,7 +107,7 @@ async function harness(
     t.mock.restoreAll();
     syncBuiltinESMExports();
     Object.defineProperty(process, "platform", platform);
-    fs.rmSync(root, { recursive: true, force: true });
+    return fs.promises.rm(root, { recursive: true, force: true, maxRetries: 6 });
   });
   async function flush() {
     await setTimeout(30);
