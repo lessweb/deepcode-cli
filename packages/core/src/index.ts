@@ -54,6 +54,7 @@ export type {
   DeepcodePlusSettings,
   SubscriptionPlan,
   DeepcodingSettings,
+  SubagentSettings,
   ExperimentalSettings,
   ResolvedExperimentalSettings,
   ReasoningSummaryMode,
@@ -72,6 +73,7 @@ export type {
 } from "./settings";
 
 // Session
+export type { SubagentInfo, SubagentTask, SubagentLink } from "./subagent";
 export { SessionManager, getProjectCode, getCompactPromptTokenThreshold } from "./session";
 export { isValidSessionId } from "./common/session-id";
 export type {

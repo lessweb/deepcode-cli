@@ -30,6 +30,7 @@ export class Session {
   private controller?: AbortController;
   private closed = false;
   private turn?: Promise<PromptResponse>;
+  private questionSessionId?: string;
   private writes = Promise.resolve();
   private readonly messages = new Messages((update) => this.send(update));
   private title?: string | null;
@@ -51,14 +52,21 @@ export class Session {
         return { ...createOpenAIClient(config.cwd, context, config.file), model, thinkingEnabled, reasoningEffort };
       }),
       renderMarkdown: (text) => text,
-      writeFile: async (request) => {
-        this.messages.recordDiff(request);
+      writeFile: async (request, sessionId) => {
+        if (sessionId === this.id) this.messages.recordDiff(request);
         return writer ? writer(request) : "local";
       },
-      onLlmRetry: () => this.messages.reset(),
-      onToolStart: (toolCallId) => this.send({ sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" }),
-      onAssistantDelta: (part, text) => this.messages.delta(part, text),
+      onLlmRetry: ({ sessionId }) => {
+        if (sessionId === this.id) this.messages.reset();
+      },
+      onToolStart: (toolCallId, sessionId) => {
+        if (sessionId === this.id) this.send({ sessionUpdate: "tool_call_update", toolCallId, status: "in_progress" });
+      },
+      onAssistantDelta: (part, text, sessionId) => {
+        if (sessionId === this.id) this.messages.delta(part, text);
+      },
       onAssistantMessage: (msg, connected) => {
+        if (msg.sessionId !== this.id) return;
         if (connected) this.messages.message(msg);
         else if (msg.role === "assistant" && msg.visible && msg.content) this.send(textUpdate(msg.content));
       },
@@ -113,15 +121,29 @@ export class Session {
     this.send({ sessionUpdate: "config_option_update", configOptions });
     return { configOptions };
   }
-  cancel() {
-    if (!this.controller || this.controller.signal.aborted) return;
-    this.controller.abort();
-    if (this.manager.isSessionRunning(this.id) && this.manager.getSession(this.id)?.status !== "interrupted")
-      this.manager.interruptSession(this.id);
+  cancel(rootId = this.id) {
+    if (this.controller?.signal.aborted) return;
+    // A prompt sent to a resumed child can now be awaiting its parent's automatic reply.
+    const root = this.manager.getRootSessionId(this.id);
+    if (rootId !== this.id || (root !== this.id && this.manager.isSessionRunning(root))) {
+      if (!this.controller) return;
+      this.manager.interruptSession(root);
+      this.questionSessionId = undefined;
+      this.controller.abort();
+      return;
+    }
+    this.controller?.abort();
+    // An approval can pause every runtime, and a legacy question can outlive the prompt.
+    const tree = this.manager.listAgentTree(this.id);
+    const waiting = tree.some((entry) => entry.id === this.id && entry.status === "waiting_for_agent");
+    const running = tree.some((entry) => entry.status !== "interrupted" && this.manager.isSessionRunning(entry.id));
+    if (!waiting && !running) return;
+    this.questionSessionId = undefined;
+    this.manager.interruptSession(this.id);
   }
   async close() {
     this.closed = true;
-    this.cancel();
+    if (this.controller) this.cancel();
     await this.turn?.catch(() => {});
     this.manager.dispose();
     clearSessionState(this.id);
@@ -220,33 +242,51 @@ export class Session {
     const interactions = new Interactions(this.client, this.id, !!this.caps.elicitation?.form, signal);
     const current = () => this.manager.getSession(this.id);
     const previous = current();
-    if (previous?.status === "waiting_for_user") prompt.isAnswers = true;
-    if (previous?.status === "ask_permission" || previous?.status === "permission_denied") {
-      const grants = await interactions.permissions(previous.askPermissions ?? []);
+    // A legacy client answers an unresolved question with a normal session prompt.
+    const question = this.questionSessionId ? this.manager.getSession(this.questionSessionId) : undefined;
+    let target = question?.status === "waiting_for_user" ? question : previous;
+    if (target?.status === "waiting_for_user") prompt.isAnswers = true;
+    if (target?.status === "ask_permission" || target?.status === "permission_denied") {
+      const grants = await interactions.permissions(target.askPermissions ?? []);
       if (!grants) return { stopReason: "cancelled" };
       if (prompt.text === "/continue") prompt.text = "";
       Object.assign(prompt, grants);
     }
     for (;;) {
       signal.throwIfAborted();
-      prompt.planMode = this.config.mode === "plan";
-      if (current()) await this.manager.replySession(this.id, prompt, controller);
-      else await this.manager.createSession(prompt, controller, this.id);
+      prompt.planMode = target?.subagent ? target.planMode : this.config.mode === "plan";
+      if (target) {
+        try {
+          await this.manager.replySession(target.id, prompt, controller);
+        } finally {
+          if (target.id !== this.id) this.manager.setActiveSessionId(this.id);
+        }
+      } else await this.manager.createSession(prompt, controller, this.id);
+      this.questionSessionId = undefined;
+      await this.manager.waitForAgentTreeIdle(this.id);
       await this.writes;
       signal.throwIfAborted();
       const entry = current();
       if (!entry) throw RequestError.internalError();
       if (entry.status === "interrupted") return { stopReason: "cancelled" };
-      if (entry.status === "ask_permission") {
-        const grants = await interactions.permissions(entry.askPermissions ?? []);
-        if (!grants) return { stopReason: "cancelled" };
+      target =
+        this.manager
+          .listAgentTree(this.id)
+          .find((item) => item.status === "ask_permission" || item.status === "waiting_for_user") ?? entry;
+      if (target.status === "ask_permission") {
+        const grants = await interactions.permissions(target.askPermissions ?? [], target.subagent?.name);
+        if (!grants) {
+          this.cancel();
+          return { stopReason: "cancelled" };
+        }
         prompt = grants;
         continue;
       }
-      if (entry.status === "waiting_for_user") {
-        const batch = getCurrentToolCallBatch(this.manager.listSessionMessages(this.id));
-        const answer = await interactions.questions(batch.questions);
+      if (target.status === "waiting_for_user") {
+        const batch = getCurrentToolCallBatch(this.manager.listSessionMessages(target.id));
+        const answer = await interactions.questions(batch.questions, target.subagent?.name);
         if (typeof answer === "string") {
+          this.questionSessionId = target.id;
           if (answer) this.send(textUpdate(answer));
           break;
         }

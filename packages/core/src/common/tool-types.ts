@@ -1,3 +1,4 @@
+import type { SubagentTask, SubagentLink } from "../subagent";
 import type OpenAI from "openai";
 import type sharp from "sharp";
 import type { ReasoningEffort } from "../settings";
@@ -68,6 +69,7 @@ export type ToolExecutionContext = {
   onBeforeFileMutation?: (filePath: string) => void;
   onAfterFileMutation?: (filePath: string) => void;
   onPluginRateLimitExceeded?: (tool: PluginRateLimitedTool) => void;
+  onSpawnSubagent?: (toolCallId: string, task: SubagentTask) => SubagentLink;
   onLoadSkill?: (skillName: string) => Promise<ToolExecutionResult>;
   bashTimeoutMs?: number;
   bashMinTimeoutMs?: number;
@@ -84,6 +86,7 @@ export type ToolExecutionHooks = {
   onBeforeFileMutation?: (filePath: string) => void;
   onAfterFileMutation?: (filePath: string) => void;
   onPluginRateLimitExceeded?: (tool: PluginRateLimitedTool) => void;
+  onSpawnSubagent?: (toolCallId: string, task: SubagentTask) => SubagentLink;
   onLoadSkill?: (skillName: string) => Promise<ToolExecutionResult>;
   shouldStop?: () => boolean;
 };

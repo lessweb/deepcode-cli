@@ -23,6 +23,7 @@ body {
   flex-direction: column;
 }
 button,
+select,
 input {
   font: inherit;
 }
@@ -38,10 +39,25 @@ button:hover {
   background: var(--vscode-toolbar-hoverBackground, #ffffff12);
 }
 button:focus-visible,
+select:focus-visible,
 input:focus-visible,
 [tabindex]:focus-visible {
   outline: 1px solid var(--vscode-focusBorder, #007fd4);
   outline-offset: -1px;
+}
+#agent {
+  max-width: min(24em, 100%);
+  padding: 5px;
+  color: var(--vscode-dropdown-foreground, inherit);
+  background: var(--vscode-dropdown-background, #313131);
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  border-radius: 4px;
+}
+#childAgent {
+  align-self: flex-start;
+  max-width: 100%;
+  color: var(--vscode-textLink-foreground, #75beff);
+  overflow-wrap: anywhere;
 }
 input[type="search"] {
   min-width: 120px;

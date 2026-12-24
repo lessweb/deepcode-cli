@@ -1,3 +1,4 @@
+import type { OpenAIClientResult } from "./common/tool-types";
 import { randomUUID } from "node:crypto";
 import type { SessionMessage, UserPromptContent } from "./session";
 
@@ -85,6 +86,10 @@ export class PromptQueue {
 /** The queue and the single owner of a session's asynchronous work share one lifetime. */
 export class SessionRuntime {
   readonly queue: PromptQueue;
+  client?: OpenAIClientResult;
+  background = false;
+  initialDelegation?: UserPromptContent;
+  readonly results = new Set<string>();
   readonly deferredMessages: SessionMessage[] = [];
   initialize?: (signal: AbortSignal) => Promise<void>;
   preparingPrompt?: QueuedMessage;

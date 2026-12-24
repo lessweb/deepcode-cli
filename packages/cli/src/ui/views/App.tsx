@@ -73,7 +73,7 @@ import { writeRawMode } from "../../common/cli-config";
 import { StaticMessageHistory } from "../components/StaticMessageHistory";
 import { isSshSession } from "../../utils/ssh";
 
-type View = "chat" | "session-list" | "worktree-list" | "undo" | "mcp-status";
+type View = "chat" | "session-list" | "agent-list" | "worktree-list" | "undo" | "mcp-status";
 
 type AppProps = {
   projectRoot: string;
@@ -122,6 +122,7 @@ function App({
   const [historyRenderRevision, setHistoryRenderRevision] = useState(0);
   const handleHistoryRendered = useCallback(() => setHistoryRenderRevision((value) => value + 1), []);
   const [sessions, setSessions] = useState<SessionEntry[]>([]);
+  const agentDrafts = useRef(new Map<string, PromptDraft>());
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [editingQueue, setEditingQueue] = useState<{ sessionId: string; id: string } | null>(null);
   const savedQueueDraft = useRef<PromptDraft | null>(null);
@@ -169,6 +170,7 @@ function App({
       getResolvedSettingsForRoot: (root) => resolveCurrentSettings(root, settingsFile),
       renderMarkdown: (text) => text,
       onAssistantMessage: (message: SessionMessage) => {
+        if (message.sessionId !== sessionManager.getActiveSessionId()) return;
         if (message.role === "assistant") {
           setStreamProgress((prev) => (prev?.sessionId === message.sessionId && prev.streamingContent ? null : prev));
         }
@@ -182,6 +184,7 @@ function App({
         }
       },
       onUserMessage: (message) => {
+        if (message.sessionId !== sessionManager.getActiveSessionId()) return;
         setMessages((previous) =>
           previous.some((item) => item.id === message.id) ? previous : [...previous, message]
         );
@@ -213,13 +216,15 @@ function App({
         });
       },
       onLlmRetry: (event) => {
+        if (event.sessionId && event.sessionId !== sessionManager.getActiveSessionId()) return;
         setRetryEvent(event);
       },
       onMcpStatusChanged: () => {
         // 当 MCP 状态变更时，如果当前正在查看 MCP 状态页面，则更新显示
         setMcpStatuses(sessionManager.getMcpStatus());
       },
-      onProcessStdout: (pid, chunk) => {
+      onProcessStdout: (pid, chunk, sessionId) => {
+        if (sessionId !== sessionManager.getActiveSessionId()) return;
         const buf = processStdoutRef.current;
         const current = buf.get(pid) ?? "";
         // Cap at 1 MB per process to avoid unbounded memory growth
@@ -252,6 +257,14 @@ function App({
   );
 
   const activeSessionId = sessionManager.getActiveSessionId();
+  const activeAgent = sessions.find((session) => session.id === activeSessionId)?.subagent;
+  const rootId = activeAgent?.rootSessionId ?? activeSessionId;
+  const waitingAgent = sessions.find(
+    (session) =>
+      session.id !== activeSessionId &&
+      session.subagent?.rootSessionId === rootId &&
+      (session.status === "ask_permission" || session.status === "waiting_for_user")
+  );
   const projectRoot = sessionManager.getWorkingDirectory();
   const missingWorktree = Boolean(activeSessionId && sessionManager.isWorktreeMissing(activeSessionId));
   const preparingPromptId = activeSessionId ? sessionManager.getPreparingPromptId(activeSessionId) : undefined;
@@ -336,7 +349,12 @@ function App({
       navigateToSubView("chat");
       return new Promise<void>((resolve) => {
         setTimeout(() => {
-          setMessages(loadedMessages);
+          // An agent may continue to emit messages while its history is being restored.
+          setMessages((incoming) => {
+            if (!incoming.length) return loadedMessages;
+            const ids = new Set(loadedMessages.map((message) => message.id));
+            return [...loadedMessages, ...incoming.filter((message) => !ids.has(message.id))];
+          });
           setShowWelcome(true);
           resolve();
         }, 0);
@@ -370,8 +388,9 @@ function App({
   const refreshSkills = useCallback(
     async (sessionId?: string): Promise<void> => {
       try {
-        const list = await sessionManager.listSkills(sessionId ?? sessionManager.getActiveSessionId() ?? undefined);
-        setSkills(list);
+        const target = sessionId ?? sessionManager.getActiveSessionId();
+        const list = await sessionManager.listSkills(target ?? undefined);
+        if (target === sessionManager.getActiveSessionId()) setSkills(list);
       } catch {
         // ignore
       }
@@ -529,7 +548,7 @@ function App({
         return;
       }
       setCommandNotice(null);
-      if (missingWorktree && !["copy", "new", "resume", "worktree"].includes(submission.command ?? "")) {
+      if (missingWorktree && !["copy", "new", "resume", "subagents", "worktree"].includes(submission.command ?? "")) {
         setErrorLine("Cannot run commands in a missing worktree.");
         return;
       }
@@ -599,6 +618,22 @@ function App({
           await resetToWelcome();
           refreshSessionsList();
         }
+        return;
+      }
+      if (submission.command === "subagents") {
+        const id = sessionManager.getActiveSessionId();
+        if (!id || !sessionManager.getSession(id)) {
+          setCommandNotice("No active conversation.");
+          return;
+        }
+        if (compactionControllerRef.current) {
+          setCommandNotice("Wait for compaction to finish before switching agents.");
+          return;
+        }
+        setPromptDraft(submission.savedDraft ?? null);
+        setErrorLine(null);
+        refreshSessionsList();
+        navigateToSubView("agent-list");
         return;
       }
       if (submission.command === "resume" || submission.command === "worktree") {
@@ -728,12 +763,18 @@ function App({
       if (!activeProcesses || activeProcesses.size === 0) {
         processStdoutRef.current.clear();
       }
+      // A new session gets its ID synchronously when the prompt starts.
+      let submittedId = activeSessionId;
       try {
-        await sessionManager.handleUserPrompt(prompt);
+        const completion = sessionManager.handleUserPrompt(prompt);
+        submittedId = sessionManager.getActiveSessionId();
+        await completion;
+        if (submittedId !== sessionManager.getActiveSessionId()) return;
         if (permissionReply) {
           setPendingPermissionReply(null);
         }
         await refreshSkills();
+        if (submittedId !== sessionManager.getActiveSessionId()) return;
         refreshSessionsList();
         const completedSession = sessionManager.getSession(sessionManager.getActiveSessionId() ?? "");
         const proposedPlan = getCompletedProposedPlan(
@@ -743,17 +784,17 @@ function App({
         );
         setPendingPlanImplementation(proposedPlan);
       } catch (error) {
+        if (submittedId !== sessionManager.getActiveSessionId()) return;
         const message = error instanceof Error ? error.message : String(error);
         setErrorLine(message);
       } finally {
         const id = sessionManager.getActiveSessionId();
-        setBusy(Boolean(id && sessionManager.isSessionRunning(id)));
-        setStreamProgress(null);
-        setRetryEvent(null);
-        const finalActiveSessionId = sessionManager.getActiveSessionId();
-        setRunningProcesses(
-          finalActiveSessionId ? (sessionManager.getSession(finalActiveSessionId)?.processes ?? null) : null
-        );
+        if (id === submittedId) {
+          setBusy(Boolean(id && sessionManager.isSessionRunning(id)));
+          setStreamProgress(null);
+          setRetryEvent(null);
+          setRunningProcesses(id ? (sessionManager.getSession(id)?.processes ?? null) : null);
+        }
       }
     },
     [
@@ -944,9 +985,16 @@ function App({
     async (sessionId: string) => {
       setCommandNotice(null);
       setErrorLine(null);
+      setStreamProgress(null);
+      setRetryEvent(null);
+      setShowProcessStdout(false);
+      externalEditorDraftRef.current = null;
+      const draft = agentDrafts.current.get(sessionId);
+      setPromptDraft(draft ?? null);
+      agentDrafts.current.delete(sessionId);
       sessionManager.setActiveSessionId(sessionId);
       // Replace Static and its replay resources before restoring the selected history.
-      await resetStaticView(loadVisibleMessages(sessionId), { clearScreen: true });
+      const restored = resetStaticView(loadVisibleMessages(sessionId), { clearScreen: true });
       const session = sessionManager.getSession(sessionId);
       setStatusLine(
         session
@@ -956,12 +1004,12 @@ function App({
       setRunningProcesses(session?.processes ?? null);
       setActiveStatus(session?.status ?? null);
       setActiveAskPermissions(session?.askPermissions);
-      setPlanMode(session?.planMode === true);
+      setPlanMode(draft?.planMode ?? session?.planMode === true);
       setPendingPlanImplementation(null);
       if (pendingPermissionReply && pendingPermissionReply.sessionId !== sessionId) {
         setPendingPermissionReply(null);
       }
-      await refreshSkills(sessionId);
+      await Promise.all([restored, refreshSkills(sessionId)]);
     },
     [sessionManager, loadVisibleMessages, resetStaticView, pendingPermissionReply, settingsFile, refreshSkills]
   );
@@ -1022,14 +1070,19 @@ function App({
 
   const handleDeleteSession = useCallback(
     async (id: string): Promise<void> => {
-      const isActiveSession = sessionManager.getActiveSessionId() === id;
-
-      // If the deleted session is the active one, clear the active session first
-      if (isActiveSession) {
-        sessionManager.setActiveSessionId(null);
+      const active = sessionManager.getActiveSessionId();
+      const isActiveSession = active && sessionManager.getRootSessionId(active) === id;
+      const tree = sessionManager.listAgentTree(id);
+      try {
+        if (!sessionManager.deleteSession(id)) {
+          setErrorLine("Failed to delete session.");
+          return;
+        }
+      } catch (error) {
+        setErrorLine(error instanceof Error ? error.message : String(error));
+        return;
       }
-
-      sessionManager.deleteSession(id);
+      for (const session of tree) agentDrafts.current.delete(session.id);
       refreshSessionsList();
 
       if (isActiveSession) {
@@ -1407,12 +1460,13 @@ function App({
   const closePicker = () => setView("chat");
   const renderSessions = (worktreePath?: string, onBack = closePicker) => (
     <SessionList
-      sessions={
-        worktreePath
-          ? sessions.filter((entry) => (entry.worktreePath ?? sessionManager.getSourceRoot()) === worktreePath)
-          : sessions
-      }
+      sessions={sessions.filter(
+        (entry) =>
+          !entry.subagent && (!worktreePath || (entry.worktreePath ?? sessionManager.getSourceRoot()) === worktreePath)
+      )}
       activeSessionId={activeSessionId}
+      currentMainId={activeAgent?.rootSessionId}
+      hasSubagents={(id) => sessions.some((entry) => entry.subagent?.rootSessionId === id)}
       worktreePath={worktreePath?.replace(/\p{Cc}/gu, " ")}
       isMissing={(session) => sessionManager.isWorktreeMissing(session)}
       onSelect={(id) => void handleSelectSession(id)}
@@ -1429,13 +1483,23 @@ function App({
     />
   );
 
+  const canInterrupt = busy || activeStatus === "waiting_for_agent";
   const chatControls = (
     <Box ref={controlsRef} flexDirection="column" width={screenWidth}>
       {view === "chat" &&
         queuedTargets.map(({ message }) => (
           <MessageView key={message.id} message={message} projectRoot={projectRoot} width={screenWidth} />
         ))}
-      {(busy || statusLine) && !isExiting ? <StatusLine busy={busy} text={statusLine} width={screenWidth} /> : null}
+      {(canInterrupt || statusLine) && !isExiting ? (
+        <StatusLine busy={canInterrupt} text={statusLine} width={screenWidth} />
+      ) : null}
+      {view === "chat" && !isExiting && waitingAgent && (
+        <Text color="yellow">
+          {waitingAgent.subagent?.name}{" "}
+          {waitingAgent.status === "ask_permission" ? "needs permission" : "needs your input"}. Open /subagents to
+          respond.
+        </Text>
+      )}
       {commandNotice && !isExiting ? (
         <Box>
           <Text dimColor>{commandNotice}</Text>
@@ -1466,6 +1530,19 @@ function App({
           onAdjustTimeout={handleAdjustBashTimeout}
           screenWidth={screenWidth}
           screenHeight={screenHeight}
+        />
+      ) : view === "agent-list" && activeSessionId ? (
+        <SessionList
+          agents
+          sessions={sessionManager.listAgentTree(activeSessionId)}
+          activeSessionId={activeSessionId}
+          onSelect={(id) => {
+            if (id === activeSessionId) return closePicker();
+            const draft = editingQueue ? savedQueueDraft.current : promptDraft;
+            if (draft) agentDrafts.current.set(activeSessionId, draft);
+            void handleSelectSession(id);
+          }}
+          onCancel={closePicker}
         />
       ) : view === "session-list" ? (
         renderSessions()
@@ -1532,6 +1609,7 @@ function App({
         <PromptInput
           key={sessionManager.getActiveSessionId() ?? "new"}
           projectRoot={projectRoot}
+          agentName={activeAgent?.name}
           screenWidth={screenWidth}
           skills={skills}
           modelConfig={resolvedSettings}
@@ -1539,6 +1617,7 @@ function App({
           promptHistory={promptHistory}
           getPromptHistory={getPromptHistory}
           busy={busy}
+          canInterrupt={canInterrupt}
           pendingMessageCount={queuedTargets.filter(({ message }) => message.id !== preparingPromptId).length}
           cursorLayoutKey={promptCursorLayoutKey}
           loadingText={loadingText}

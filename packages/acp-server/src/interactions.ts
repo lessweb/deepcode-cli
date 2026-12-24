@@ -37,7 +37,7 @@ export class Interactions {
     if (outcome.outcome !== "selected" || !options.some((item) => item.optionId === outcome.optionId)) return null;
     return outcome.optionId;
   }
-  async permissions(requests: AskPermissionRequest[]): Promise<UserPromptContent | null> {
+  async permissions(requests: AskPermissionRequest[], agentName?: string): Promise<UserPromptContent | null> {
     const permissions: NonNullable<UserPromptContent["permissions"]> = [];
     const alwaysAllows = new Set<PermissionScope>();
     for (const { toolCallId, name, command, description, scopes, diff } of requests) {
@@ -49,10 +49,11 @@ export class Interactions {
           name: labels.allowAlways + " (" + scopes.join(", ") + ")",
         });
       options.push({ optionId: "deny", kind: "reject_once", name: labels.reject });
+      const title = command || description || name;
       const choice = await this.select(
         {
           toolCallId,
-          title: command || description || name,
+          title: agentName ? `${agentName} — ${title}` : title,
           name,
           content: diff ? [diffContent(diff.filePath, diff.details)] : undefined,
           rawInput: { command, description, scopes },
@@ -75,17 +76,18 @@ export class Interactions {
       }))
     );
   }
-  async questions(calls: unknown[]): Promise<UserPromptContent | string> {
+  async questions(calls: unknown[], agentName?: string): Promise<UserPromptContent | string> {
     const questions = calls.flatMap((raw) => {
       const call = parseToolCallForPermissions(raw);
       if (!call) return [];
       const parsed = parseUserQuestions(JSON.parse(call.function.arguments).questions);
       return parsed.ok ? parsed.value.map((q) => ({ ...q, toolCallId: call.id })) : [];
     });
+    const title = (text: string) => (agentName ? `${agentName} — ${text}` : text);
     const summary = questions
       .map((q) =>
         [
-          q.question,
+          title(q.question),
           ...q.options.map((opt) => "- " + opt.label + (opt.description ? " — " + opt.description : "")),
         ].join("\n")
       )
@@ -107,7 +109,7 @@ export class Interactions {
                 sessionId: this.sessionId,
                 toolCallId: q.toolCallId,
                 mode: "form",
-                message: q.question,
+                message: title(q.question),
                 requestedSchema: {
                   type: "object",
                   properties: {
@@ -143,7 +145,7 @@ export class Interactions {
           name: [o.label, o.description].filter(Boolean).join(" — "),
         }));
         options.push({ optionId: "other", kind: "reject_once", name: labels.other });
-        const selected = await this.select({ title: q.question, toolCallId: q.toolCallId }, options);
+        const selected = await this.select({ title: title(q.question), toolCallId: q.toolCallId }, options);
         if (!selected || selected === "other") return summary;
         answer = values[Number(selected)];
       }

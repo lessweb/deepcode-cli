@@ -28,6 +28,7 @@ export interface ProviderDeps {
   sessionManager: Pick<
     SessionManager,
     | "listSessions"
+    | "listAgentTree"
     | "getSourceRoot"
     | "getWorkingDirectory"
     | "isWorktreeMissing"
@@ -78,16 +79,18 @@ function sendPendingPlan(manager: ProviderDeps["sessionManager"], postMessage: P
 }
 
 const worktreeActions = new WeakSet<ProviderDeps["sessionManager"]>();
-const activeRequests = new WeakSet<ProviderDeps["sessionManager"]>();
+const clearingContext = new WeakSet<ProviderDeps["sessionManager"]>();
 // The first idle submission is already being sent, even while core initializes
 // the session before assigning its preparing prompt ID.
-const directSubmissions = new WeakMap<ProviderDeps["sessionManager"], { sessionId: string | null; id?: string }>();
+type Submission = { direct: boolean; id?: string };
+const submissions = new WeakMap<ProviderDeps["sessionManager"], Map<string | null, Submission>>();
 
 function isBusy(manager: ProviderDeps["sessionManager"]): boolean {
   const session = manager.getSession(manager.getActiveSessionId() ?? "");
   return (
     worktreeActions.has(manager) ||
-    activeRequests.has(manager) ||
+    clearingContext.has(manager) ||
+    submissions.get(manager)?.has(manager.getActiveSessionId()) ||
     compactions.has(manager) ||
     manager.isSessionRunning(manager.getActiveSessionId() ?? "") ||
     ((session?.status === "processing" || session?.status === "pending") && !manager.isWorktreeMissing(session))
@@ -95,6 +98,7 @@ function isBusy(manager: ProviderDeps["sessionManager"]): boolean {
 }
 
 export interface SessionSummary {
+  currentMain?: boolean;
   id: string;
   summary: string;
   createTime: string;
@@ -104,25 +108,34 @@ export interface SessionSummary {
   missing: boolean;
 }
 
-type SessionListReader = Pick<SessionManager, "getSourceRoot" | "isWorktreeMissing" | "listSessions">;
+type SessionListReader = Pick<
+  SessionManager,
+  "getSourceRoot" | "isWorktreeMissing" | "listSessions" | "getActiveSessionId"
+>;
 
 function toSessionList(manager: SessionListReader): SessionSummary[] {
   const missingByPath = new Map<string, boolean>();
-  return manager.listSessions().map((session) => {
-    const worktreePath = session.worktreePath ?? manager.getSourceRoot();
-    const directory = session.workingDirectory ?? worktreePath;
-    const missing = missingByPath.get(directory) ?? manager.isWorktreeMissing(session);
-    missingByPath.set(directory, missing);
-    return {
-      id: session.id,
-      summary: session.summary || "Untitled",
-      createTime: session.createTime,
-      updateTime: session.updateTime,
-      status: session.status,
-      worktreePath,
-      missing,
-    };
-  });
+  const sessions = manager.listSessions();
+  const currentId = manager.getActiveSessionId();
+  const currentMain = sessions.find((entry) => entry.id === currentId)?.subagent?.rootSessionId;
+  return sessions
+    .filter((session) => !session.subagent)
+    .map((session) => {
+      const worktreePath = session.worktreePath ?? manager.getSourceRoot();
+      const directory = session.workingDirectory ?? worktreePath;
+      const missing = missingByPath.get(directory) ?? manager.isWorktreeMissing(session);
+      missingByPath.set(directory, missing);
+      return {
+        id: session.id,
+        ...(session.id === currentMain ? { currentMain: true } : {}),
+        summary: session.summary || "Untitled",
+        createTime: session.createTime,
+        updateTime: session.updateTime,
+        status: session.status,
+        worktreePath,
+        missing,
+      };
+    });
 }
 
 /**
@@ -163,6 +176,15 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
   }
 
   if (worktreeActions.has(sessionManager)) return true;
+
+  if (msg.type === "selectAgent") {
+    const id = sessionManager.getActiveSessionId();
+    if (!id || id !== msg.from || compactions.has(sessionManager) || typeof msg.sessionId !== "string") return true;
+    if (!sessionManager.listAgentTree(id).some((agent) => agent.id === msg.sessionId)) return true;
+    loadSession(msg.sessionId, sessionManager, postMessage, renderMarkdown);
+    await sendSkillsList(sessionManager, postMessage, msg.sessionId);
+    return true;
+  }
 
   if (
     msg.type === "userPrompt" ||
@@ -236,6 +258,7 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
   }
 
   if (msg.type === "userPrompt") {
+    if (typeof msg.sessionId === "string" && msg.sessionId !== sessionManager.getActiveSessionId()) return true;
     const prompt = String(msg.prompt || "").trim();
     const images = Array.isArray(msg.images)
       ? (msg.images as unknown[]).filter((image): image is string => typeof image === "string" && image.length > 0)
@@ -268,7 +291,6 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
     const pending = pendingPlans.get(sessionManager);
     const continuesPlan = pending?.sessionId === sessionManager.getActiveSessionId();
     pendingPlans.delete(sessionManager);
-    activeRequests.add(sessionManager);
     try {
       await handlePrompt(prompt, skills, images, sessionManager, postMessage, renderMarkdown, {
         permissions: permissions.length > 0 ? permissions : undefined,
@@ -277,7 +299,6 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
         planMode: continuesPlan || msg.planMode === true,
       });
     } finally {
-      activeRequests.delete(sessionManager);
       postUndoState(sessionManager, postMessage);
     }
     sendPendingPlan(sessionManager, postMessage);
@@ -286,6 +307,7 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
 
   if (msg.type === "interrupt") {
     const sessionId = sessionManager.getActiveSessionId();
+    if (typeof msg.sessionId === "string" && msg.sessionId !== sessionId) return true;
     const withdraw = msg.action === "withdraw";
     // A new conversation can still be waiting for its first sessionStatus.
     const canWithdraw =
@@ -316,7 +338,7 @@ export async function handleWebviewMessage(message: unknown, deps: ProviderDeps)
 
   if (msg.type === "denyPermission") {
     const sessionId = String(msg.sessionId || sessionManager.getActiveSessionId() || "").trim();
-    if (sessionId) {
+    if (sessionId && sessionId === sessionManager.getActiveSessionId()) {
       handlePermissionDenied(sessionId, sessionManager, postMessage);
     }
     return true;
@@ -391,7 +413,7 @@ function loadInitialSession(
   postMessage: PostMessageFn,
   renderMarkdown: (text: string) => string
 ): void {
-  const sessions = sessionManager.listSessions();
+  const sessions = sessionManager.listSessions().filter((session) => !session.subagent);
 
   if (sessions.length === 0) {
     postMessage({ type: "workingDirectory", path: sessionManager.getWorkingDirectory() });
@@ -533,7 +555,7 @@ async function sendSkillsList(
 ): Promise<void> {
   const id = sessionId ?? sessionManager.getActiveSessionId() ?? undefined;
   const skills = id && sessionManager.isWorktreeMissing(id) ? [] : await sessionManager.listSkills(id);
-  postMessage({ type: "skillsList", skills });
+  if ((sessionManager.getActiveSessionId() ?? undefined) === id) postMessage({ type: "skillsList", skills });
 }
 
 async function handlePrompt(
@@ -584,11 +606,15 @@ async function handlePrompt(
     !isPermissionContinue &&
     prompt !== "/continue" &&
     (!submissionSessionId || sessionManager.listQueuedMessages(submissionSessionId).length === 0);
-  if (direct) directSubmissions.set(sessionManager, { sessionId: submissionSessionId });
+  const requests = submissions.get(sessionManager) ?? new Map<string | null, Submission>();
+  submissions.set(sessionManager, requests);
+  const submission = { direct };
+  let target = submissionSessionId;
+  requests.set(target, submission);
   postMessage({ type: "loading", value: true });
 
   try {
-    await sessionManager.handleUserPrompt({
+    const request = sessionManager.handleUserPrompt({
       text: prompt,
       skills,
       imageUrls: normalizedImages,
@@ -597,6 +623,14 @@ async function handlePrompt(
       isAnswers: options.isAnswers,
       planMode: options.planMode === true,
     });
+    // New sessions acquire their ID synchronously before their first request starts.
+    if (!target) {
+      requests.delete(target);
+      target = sessionManager.getActiveSessionId();
+      requests.set(target, submission);
+    }
+    await request;
+    if (target !== sessionManager.getActiveSessionId()) return;
     if (optimistic) {
       const committed = sessionManager
         .listSessionMessages(sessionManager.getActiveSessionId() ?? "")
@@ -609,6 +643,7 @@ async function handlePrompt(
     await sendSkillsList(sessionManager, postMessage);
 
     const activeSessionId = sessionManager.getActiveSessionId();
+    if (activeSessionId !== target) return;
     const activeSession = activeSessionId ? sessionManager.getSession(activeSessionId) : null;
     const plan = getCompletedProposedPlan(
       options.planMode === true,
@@ -631,6 +666,7 @@ async function handlePrompt(
 
     showSessionsList(sessionManager, postMessage);
   } catch (error) {
+    if (target !== sessionManager.getActiveSessionId()) return;
     const message = error instanceof Error ? error.message : String(error);
     if (prompt === "/continue") postMessage({ type: "commandNotice", text: message });
     else
@@ -639,13 +675,14 @@ async function handlePrompt(
         html: renderMarkdown(`Request failed: ${message}`),
       });
   } finally {
-    if (direct) directSubmissions.delete(sessionManager);
+    requests.delete(target);
     const sessionId = sessionManager.getActiveSessionId();
-    postMessage({
-      type: "loading",
-      value: false,
-      status: sessionId ? (sessionManager.getSession(sessionId)?.status ?? null) : null,
-    });
+    if (sessionId === target)
+      postMessage({
+        type: "loading",
+        value: false,
+        status: sessionId ? (sessionManager.getSession(sessionId)?.status ?? null) : null,
+      });
   }
 }
 
@@ -810,9 +847,12 @@ async function handlePlanImplementationChoice(msg: Record<string, unknown>, deps
   pendingPlans.delete(manager);
   if (choice === "stay" || choice === "default") return;
 
-  activeRequests.add(manager);
   try {
-    if (choice === "clear-context") await createNewSession(manager, postMessage);
+    if (choice === "clear-context") {
+      clearingContext.add(manager);
+      await createNewSession(manager, postMessage);
+      clearingContext.delete(manager);
+    }
     const prompt =
       choice === "clear-context"
         ? getClearContextImplementationPrompt(pending.plan)
@@ -829,7 +869,7 @@ async function handlePlanImplementationChoice(msg: Record<string, unknown>, deps
       status: manager.getSession(manager.getActiveSessionId() ?? "")?.status ?? null,
     });
   } finally {
-    activeRequests.delete(manager);
+    clearingContext.delete(manager);
     postUndoState(manager, postMessage);
   }
 }
@@ -847,13 +887,13 @@ function readQueueState(manager: ProviderDeps["sessionManager"]) {
   const sessionId = manager.getActiveSessionId();
   const queued = sessionId ? manager.listQueuedMessages(sessionId) : [];
   const pausedReason = sessionId ? manager.getQueuePausedReason(sessionId) : undefined;
-  const direct = directSubmissions.get(manager);
-  if (sessionId && direct && !direct.id && (!direct.sessionId || direct.sessionId === sessionId) && queued[0]) {
-    direct.sessionId = sessionId;
+  const requests = submissions.get(manager);
+  const direct = requests?.get(sessionId) ?? requests?.get(null);
+  if (sessionId && direct?.direct && !direct.id && queued[0]) {
     direct.id = queued[0].id;
   }
   const preparingId = sessionId ? manager.getPreparingPromptId(sessionId) : undefined;
-  const directId = direct?.sessionId === sessionId ? direct?.id : undefined;
+  const directId = direct?.id;
   const preparing = !pausedReason
     ? queued.find((message) => message.id === (preparingId ?? directId) && message.id !== queueEdits.get(manager)?.id)
     : undefined;

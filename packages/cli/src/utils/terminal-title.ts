@@ -11,6 +11,7 @@ export function terminalTitleState(status: SessionStatus | null | undefined): Te
   switch (status) {
     case "pending":
     case "processing":
+    case "waiting_for_agent":
       return "busy";
     case "waiting_for_user":
     case "ask_permission":

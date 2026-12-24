@@ -75,6 +75,7 @@ const EPILOG = [
   "  /new             Start a fresh conversation",
   "  /init            Initialize an AGENTS.md file with instructions for LLM",
   "  /resume          Pick a previous conversation to continue",
+  "  /subagents       Switch between the main agent and its subagents",
   "  /fork            Fork the current conversation",
   "  /continue        Continue the active conversation, or resume one if empty",
   "  /undo            Restore code and/or conversation to a previous point",

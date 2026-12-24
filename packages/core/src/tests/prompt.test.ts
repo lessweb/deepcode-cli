@@ -33,6 +33,26 @@ test("getTools always includes WebSearch", () => {
   assert.equal(names.includes("WebSearch"), true);
 });
 
+test("subagent prompt and function schema agree and honor the delegation limit", () => {
+  const template = fs.readFileSync(path.join(repoRoot, "templates", "tools", "subagent.md"), "utf8").trim();
+  const schema = template.match(/```json\r?\n([\s\S]+?)\r?\n```/);
+  assert.ok(schema);
+  const tool = getTools().find((item) => item.function.name === "subagent");
+  assert.deepEqual(tool?.function.parameters, JSON.parse(schema[1]));
+  for (const nonInteractive of [false, true]) {
+    for (const subagentEnabled of [true, false]) {
+      const options = { nonInteractive, subagentEnabled };
+      const prompt = getSystemPrompt("/tmp/project", options);
+      assert.equal(prompt.includes(template), subagentEnabled);
+      assert.equal(prompt.includes("## AskUserQuestion"), !nonInteractive);
+      assert.equal(
+        getTools(options).some((item) => item.function.name === "subagent"),
+        subagentEnabled
+      );
+    }
+  }
+});
+
 test("image tools match the current model's multimodal capability", () => {
   const nonMultimodalTools = getTools({ model: "gpt-4o" }).map((tool) => tool.function.name);
   const multimodalTools = getTools({ model: "deepseek-v4-flash-vision-exp" }).map((tool) => tool.function.name);

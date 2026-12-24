@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { useEffect, useMemo, useState } from "react";
 import { formatPromptFooter } from "../core/prompt-footer";
 
-export function usePromptFooter(projectRoot: string, busy: boolean, width: number): string {
+export function usePromptFooter(projectRoot: string, busy: boolean, width: number, agentName?: string): string {
   const [git, setGit] = useState<{ root: string; branch: string }>();
 
   useEffect(() => {
@@ -22,5 +22,8 @@ export function usePromptFooter(projectRoot: string, busy: boolean, width: numbe
   }, [projectRoot, busy]);
 
   const branch = git?.root === projectRoot ? git.branch : "";
-  return useMemo(() => formatPromptFooter(projectRoot, branch, width), [projectRoot, branch, width]);
+  return useMemo(
+    () => formatPromptFooter(projectRoot, branch, width, agentName),
+    [projectRoot, branch, width, agentName]
+  );
 }

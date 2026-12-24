@@ -14,6 +14,7 @@ import { handleBashTool } from "../tools/bash-handler";
 import { handleEditTool } from "../tools/edit-handler";
 import { handleReadTool } from "../tools/read-handler";
 import { handleSkillTool } from "../tools/skill-handler";
+import { handleSubagentTool } from "../tools/subagent-handler";
 import { handleUpdatePlanTool } from "../tools/update-plan-handler";
 import { handleWriteTool } from "../tools/write-handler";
 import {
@@ -508,6 +509,44 @@ test("Skill rejects empty names and reports missing hooks", async () => {
   const missingHook = await handleSkillTool({ name: "skill-writer" }, createContext("skill-no-hook", workspace));
   assert.equal(missingHook.ok, false);
   assert.match(missingHook.error ?? "", /Skill loading is not available in this context/);
+});
+
+test("Subagent delegates the full prompt and returns the child link", async () => {
+  const child = { sessionId: "child", name: "ci-review", toolCallId: "test-tool-call", runId: "first" };
+  const task = { name: child.name, description: "Review CI", prompt: "Check this YAML:\n  test: true\n" };
+  const context = createContext("parent", process.cwd(), {
+    onSpawnSubagent: (toolCallId, input) => {
+      assert.equal(toolCallId, child.toolCallId);
+      assert.deepEqual(input, task);
+      return child;
+    },
+  });
+  const result = await handleSubagentTool({ ...task, description: " Review CI " }, context);
+  assert.deepEqual(result, {
+    ok: true,
+    name: "subagent",
+    output: "started subagent ci-review",
+    metadata: { subagent: child },
+  });
+});
+
+test("Subagent rejects invalid input before delegation and reports a missing hook", async () => {
+  const task = { description: "Review CI", prompt: "Check the CI config." };
+  const context = createContext("parent", process.cwd(), {
+    onSpawnSubagent: () => assert.fail("unexpected start"),
+  });
+  for (const name of ["lead", "-head", "BAD", "a/b", "x".repeat(33)]) {
+    const result = await handleSubagentTool({ ...task, name }, context);
+    assert.match(result.error ?? "", /Invalid subagent name/);
+  }
+  for (const args of [{}, { ...task, description: " " }, { ...task, prompt: "\n" }, { ...task, extra: true }]) {
+    const result = await handleSubagentTool(args, context);
+    assert.equal(result.ok, false);
+    assert.match(result.error ?? "", /InputValidationError/);
+  }
+  const missingHook = await handleSubagentTool(task, createContext("parent", process.cwd()));
+  assert.equal(missingHook.ok, false);
+  assert.match(missingHook.error ?? "", /Subagent delegation is unavailable/);
 });
 
 test("Read returns snippet metadata and Edit can scope replacements by snippet_id", async () => {

@@ -36,9 +36,85 @@ test("webview preview never splits a grapheme when fitting a narrow space", () =
   assert.equal(fit(text, measure(suffix) + 5, measure), `[...${suffix}]`);
 });
 
+const html = fs.readFileSync(new URL("../../resources/webview.html", import.meta.url), "utf8");
+const section = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
+
+test("waiting for agents keeps a single timed spinner until processing resumes or the session ends", () => {
+  let now = 1000;
+  const status = { textContent: "" };
+  const preview = { hidden: false, textContent: "" };
+  const timers = new Set<() => void>();
+  const messages = {
+    row: null as { innerHTML: string } | null,
+    appendChild(row: { innerHTML: string }) {
+      this.row = row;
+    },
+  };
+  const context = vm.createContext({
+    Date: { now: () => now },
+    currentSessionId: "main",
+    currentSessionStatus: "waiting_for_agent",
+    currentRunningProcesses: null,
+    currentLlmStreamProgress: null,
+    lastMessageRole: "assistant",
+    loadingUpdateTimer: null,
+    setInterval(fn: () => void, delay: number) {
+      assert.equal(delay, 1000);
+      timers.add(fn);
+      return fn;
+    },
+    clearInterval: (fn: () => void) => timers.delete(fn),
+    messages,
+    document: {
+      createElement: () => ({
+        dataset: {},
+        parentNode: messages,
+        appendChild(header: { innerHTML: string }) {
+          Object.assign(this, { innerHTML: header.innerHTML });
+        },
+        remove: () => (messages.row = null),
+        querySelector: (selector: string) => (selector === ".thinking-status" ? status : preview),
+      }),
+    },
+    thinkingResizeObserver: { observe() {}, disconnect() {} },
+    isAtMessageBottom: () => false,
+    requestAnimationFrame() {},
+    escapeHtml: (text: string) => text,
+  });
+  vm.runInContext(
+    section("let currentThinkingBubbleElement", "const thinkingPreviewContext") +
+      section("function removeThinkingBubble()", "function setLoading("),
+    context
+  );
+  const update = (state: string) => {
+    context.currentSessionStatus = state;
+    vm.runInContext('updateLoadingBubble(currentSessionStatus === "processing")', context);
+  };
+  update("waiting_for_agent");
+  const initial = messages.row;
+  assert.match(initial!.innerHTML, /spinner-dot connect-to-prev/);
+  assert.match(initial!.innerHTML, /Waiting<\/b>.*\(0s\)/);
+  now += 14300;
+  update("waiting_for_agent");
+  assert.equal(messages.row, initial);
+  assert.equal(timers.size, 1);
+  timers.forEach((tick) => tick());
+  assert.equal(status.textContent, "(14s)");
+  assert.equal(preview.hidden, true);
+  context.currentSessionId = "other";
+  update("waiting_for_agent");
+  assert.equal(status.textContent, "(0s)");
+  update("processing");
+  assert.match(messages.row!.innerHTML, /Thinking<\/b>/);
+  now += 5000;
+  update("waiting_for_agent");
+  assert.equal(status.textContent, "(0s)");
+  update("completed");
+  assert.equal(messages.row, null);
+  assert.equal(timers.size, 0);
+});
+
 test("streamed Markdown updates one bubble, hides the status preview and commits without replacing it", () => {
-  const html = fs.readFileSync(new URL("../../resources/webview.html", import.meta.url), "utf8");
-  const section = (from: string, to: string) => html.slice(html.indexOf(from), html.indexOf(to, html.indexOf(from)));
   const body = { innerHTML: "" };
   const statusPreview = { hidden: false, textContent: "", getBoundingClientRect: () => ({ width: 100 }) };
   const bubble = {
@@ -57,6 +133,7 @@ test("streamed Markdown updates one bubble, hides the status preview and commits
       querySelector: (selector: string) => (selector === ".thinking-preview" ? statusPreview : null),
     },
     currentLlmStreamProgress: null,
+    agentWait: null,
     currentLlmRetry: null,
     currentRunningProcesses: null,
     currentSessionId: "s",

@@ -16,6 +16,7 @@
     detailKey: "",
     drafts: new Map(),
     running: false,
+    readOnly: false,
     pending: null,
     error: "",
     fullscreen: false,
@@ -27,6 +28,39 @@
   let copyFeedbackTimer;
   let copyContext = "";
   let fullscreenScroll = null;
+  const positions = new Map();
+  let parentJump;
+  let agentKey;
+
+  function switchAgent(sessionId, locateChild) {
+    parentJump = locateChild ? { sessionId, childId: locateChild } : null;
+    vscode.postMessage({ type: "trajectorySelect", sessionId });
+  }
+  $("agent").addEventListener("change", () => switchAgent($("agent").value));
+  function renderAgents(agents) {
+    const key = JSON.stringify([state.sessionId, agents]);
+    if (agentKey === key) return;
+    agentKey = key;
+    const selector = $("agent");
+    selector.hidden = agents.length < 2;
+    selector.replaceChildren(
+      ...agents.map(
+        (agent) =>
+          new window.Option(
+            [agent.name, agent.status.replaceAll("_", " "), agent.description].filter(Boolean).join(" · "),
+            agent.id
+          )
+      )
+    );
+    selector.value = state.sessionId;
+    const current = agents.find((agent) => agent.id === state.sessionId);
+    const parent = agents.find((agent) => agent.id === current?.parentId);
+    const main = agents.find((agent) => !agent.parentId);
+    $("parentAgent").hidden = !parent;
+    $("parentAgent").onclick = () => switchAgent(parent.id, current.id);
+    $("mainAgent").hidden = !main || main === current;
+    $("mainAgent").onclick = () => switchAgent(main.id);
+  }
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -54,8 +88,8 @@
   function matches(record) {
     return (
       !state.query ||
-      [record.label, record.content, record.thinking, record.parameters, record.result].some((value) =>
-        value?.toLocaleLowerCase().includes(state.query)
+      [record.label, record.agent?.name, record.content, record.thinking, record.parameters, record.result].some(
+        (value) => value?.toLocaleLowerCase().includes(state.query)
       )
     );
   }
@@ -129,7 +163,13 @@
           row.append(
             timestamp,
             element("span", `label ${record.kind}`, record.kind === "tool" ? `${record.label} tool` : record.label),
-            element("span", "preview", preview(record))
+            element(
+              "span",
+              "preview",
+              record.kind === "tool" && record.agent
+                ? `${record.agent.name} · ${record.agent.description}`
+                : preview(record)
+            )
           );
           row.title = [record.label, record.status, record.compacted ? "Compacted" : "", preview(record)]
             .filter(Boolean)
@@ -190,12 +230,18 @@
       state.imagePreviews,
       [...state.drafts.keys()],
       state.running,
+      state.readOnly,
       state.pending,
       state.error,
     ]);
     if (key === state.detailKey) return;
     state.detailKey = key;
     $("detailTitle").textContent = record.label;
+    $("childAgent").hidden = !record.agent;
+    if (record.agent) {
+      $("childAgent").textContent = `Open ${record.agent.name} · ${record.agent.status.replaceAll("_", " ")}`;
+      $("childAgent").onclick = () => switchAgent(record.agent.id);
+    }
     $("detailMeta").textContent = [time(record.time, true), record.status, record.compacted ? "Compacted" : ""]
       .filter(Boolean)
       .join(" · ");
@@ -251,6 +297,7 @@
     $("details").classList.toggle("editing", editing);
     $("edit").hidden = !SHOW_EDIT_BUTTON || !record.editable || editing;
     $("edit").disabled = state.running || Boolean(state.pending);
+    $("delete").hidden = state.readOnly;
     $("delete").disabled = state.running || Boolean(state.pending);
     $("save").disabled = state.running || Boolean(state.pending);
     $("cancel").disabled = Boolean(state.pending);
@@ -400,7 +447,7 @@
     state.detailKey = "";
   }
   function mutate(type) {
-    if (state.running || state.pending) return;
+    if (state.readOnly || state.running || state.pending) return;
     state.error = "";
     state.pending = { requestId: ++nextRequestId, type, tab: state.tab };
     vscode.postMessage({
@@ -479,17 +526,29 @@
     const ledger = $("ledger");
     const follow = ledger.scrollHeight - ledger.scrollTop - ledger.clientHeight < 40;
     const changed = state.sessionId !== data.sessionId;
+    const previous = changed && positions.get(data.sessionId);
     const oldTurns = new Set(state.records.map((record) => record.turnId));
     if (changed) {
       resetEditor();
+      if (state.sessionId)
+        positions.set(state.sessionId, {
+          top: ledger.scrollTop,
+          limit: state.limit,
+          query: $("search").value,
+          collapsed: new Set(state.collapsed),
+          collapseAll: state.collapseAll,
+        });
+      for (const id of positions.keys()) {
+        if (!data.agents?.some((agent) => agent.id === id)) positions.delete(id);
+      }
       state.sessionId = data.sessionId;
       state.selected = null;
       state.tab = "Content";
-      state.collapsed.clear();
-      state.collapseAll = false;
-      state.limit = 100;
-      state.query = "";
-      $("search").value = "";
+      state.collapsed = previous?.collapsed ?? new Set();
+      state.collapseAll = previous?.collapseAll ?? false;
+      state.limit = previous?.limit ?? 100;
+      $("search").value = previous?.query ?? "";
+      state.query = $("search").value.trim().toLocaleLowerCase();
       state.detailKey = "";
       snapshotKey = "";
     } else {
@@ -500,6 +559,8 @@
     const key = JSON.stringify(data.records);
     state.records = data.records;
     state.running = Boolean(data.running);
+    state.readOnly = Boolean(data.readOnly);
+    renderAgents(data.agents || []);
     if (state.selected && !state.records.some((record) => record.id === state.selected)) {
       state.selected = null;
       resetEditor();
@@ -519,7 +580,14 @@
     }
     renderDetails();
     updateProgress(data.progress);
-    if (changed || follow) ledger.scrollTop = ledger.scrollHeight;
+    if (changed || follow) ledger.scrollTop = previous?.top ?? ledger.scrollHeight;
+    if (changed && parentJump) {
+      const target =
+        parentJump.sessionId === state.sessionId &&
+        state.records.find((record) => record.kind === "tool" && record.agent?.id === parentJump.childId);
+      if (target) select(target.id, true);
+      parentJump = null;
+    }
   });
   function updateProgress(value) {
     const ledger = $("ledger");

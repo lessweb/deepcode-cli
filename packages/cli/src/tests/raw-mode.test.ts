@@ -103,6 +103,7 @@ async function harness(t: TestContext, config?: string) {
 
 test("raw scrollback filters incoming messages without writing blank lines", async (t) => {
   const h = await harness(t);
+  t.mock.method(SessionManager.prototype, "getActiveSessionId", () => "raw-test");
   await h.submit("/raw raw-scrollback");
   assert.equal(h.mode(), RawMode.Raw, h.latest());
   let output = "";
@@ -127,6 +128,7 @@ test("raw scrollback filters incoming messages without writing blank lines", asy
   h.emitMessage({ ...message, role: "system", meta: { isModelChange: true } });
   h.emitMessage({ ...message, content: " \n" });
   h.emitMessage({ ...message, visible: false });
+  h.emitMessage({ ...message, sessionId: "background-agent" });
   assert.equal(output, "");
   h.emitMessage({ ...message, role: "user", content: "Question" });
   h.emitMessage(message);

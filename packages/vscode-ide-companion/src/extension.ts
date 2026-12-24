@@ -30,7 +30,13 @@ import { handleWebviewMessage, postUndoState, releaseQueueEdit, refreshSessionHi
 import { createSharpLoader } from "./sharp-loader.js";
 import { createEditorFileWriter } from "./editor-file-writer.js";
 import { prepareToolDiffContent } from "./tool-diff.js";
-import { buildTrajectory, TrajectoryController, type TrajectoryPanel, type TrajectorySnapshot } from "./trajectory.js";
+import {
+  buildTrajectory,
+  summarizeAgents,
+  TrajectoryController,
+  type TrajectoryPanel,
+  type TrajectorySnapshot,
+} from "./trajectory.js";
 
 const DEFAULT_MODEL = "deepseek-v4-pro";
 const DEFAULT_BASE_URL = "https://api.deepseek.com";
@@ -51,6 +57,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
   private unsubscribeRuntime?: () => void;
   private readonly trajectory: TrajectoryController;
   private readonly trajectorySnapshots = new WeakMap<TrajectoryPanel, TrajectorySnapshot>();
+  private lastAgentList?: string;
 
   constructor(context: vscode.ExtensionContext) {
     this.context = context;
@@ -99,6 +106,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       renderMarkdown: (text) => this.md.render(text),
       onUserMessage: (message) => {
         this.trajectory?.invalidate();
+        if (message.sessionId !== this.sessionManager.getActiveSessionId() || message.visible === false) return;
         this.sendMessage({ type: "appendMessage", message, shouldConnect: false });
         postUndoState(this.sessionManager, (message) => this.sendMessage(message));
       },
@@ -107,7 +115,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         if (!this.webviewView) {
           return;
         }
-        if (message.visible === false) {
+        if (message.sessionId !== this.sessionManager.getActiveSessionId() || message.visible === false) {
           return;
         }
         if (message.role !== "tool") {
@@ -129,6 +137,8 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         if (!this.webviewView) {
           return;
         }
+        this.sendAgents();
+        if (entry.id !== this.sessionManager.getActiveSessionId()) return;
         this.sendMessage({
           type: "sessionStatus",
           sessionId: entry.id,
@@ -143,7 +153,10 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       onLlmStreamProgress: (progress: LlmStreamProgress) => {
         const { streamingContent, ...status } = progress;
         this.trajectory?.stream(status);
-        if (!this.webviewView) {
+        if (
+          !this.webviewView ||
+          (progress.sessionId && progress.sessionId !== this.sessionManager.getActiveSessionId())
+        ) {
           return;
         }
         if (!streamingContent) {
@@ -162,7 +175,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         });
       },
       onLlmRetry: (event: LlmRetryEvent) => {
-        if (!this.webviewView) {
+        if (!this.webviewView || (event.sessionId && event.sessionId !== this.sessionManager.getActiveSessionId())) {
           return;
         }
         this.sendMessage({
@@ -173,11 +186,15 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     });
     this.trajectory = new TrajectoryController({
       activeSessionId: () => this.sessionManager.getActiveSessionId(),
-      readSnapshot: () => {
-        const id = this.sessionManager.getActiveSessionId();
+      readSnapshot: (selectedId) => {
+        const activeId = this.sessionManager.getActiveSessionId();
+        const tree = activeId ? this.sessionManager.listAgentTree(activeId) : [];
+        const id = selectedId && tree.some((entry) => entry.id === selectedId) ? selectedId : activeId;
         return buildTrajectory(
-          id ? this.sessionManager.getSession(id) : null,
-          id ? this.sessionManager.listSessionMessages(id) : []
+          tree.find((entry) => entry.id === id) ?? (id ? this.sessionManager.getSession(id) : null),
+          id ? this.sessionManager.listSessionMessages(id) : [],
+          tree,
+          activeId ?? undefined
         );
       },
       createPanel: () => this.createTrajectoryPanel(),
@@ -293,7 +310,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
   }
 
   private showSessionsList(): void {
-    const sessions = this.sessionManager.listSessions();
+    const sessions = this.sessionManager.listMainSessions();
     this.sendMessage({
       type: "showSessionsList",
       sessions: sessions.map((s) => ({
@@ -311,7 +328,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     this.sessionManager.setActiveSessionId(null);
 
     // 获取所有会话列表
-    const sessions = this.sessionManager.listSessions();
+    const sessions = this.sessionManager.listMainSessions();
     const sessionsList = sessions.map((s) => ({
       id: s.id,
       summary: s.summary || "Untitled",
@@ -329,6 +346,15 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     await this.sendSkillsList();
   }
 
+  private sendAgents(force = false): void {
+    const sessionId = this.sessionManager.getActiveSessionId();
+    const agents = sessionId ? summarizeAgents(this.sessionManager.listAgentTree(sessionId)) : [];
+    const key = JSON.stringify([sessionId, agents]);
+    if (!force && this.lastAgentList === key) return;
+    this.lastAgentList = key;
+    void this.webviewView?.webview.postMessage({ type: "agents", sessionId, agents });
+  }
+
   private sendMessage(message: unknown): void {
     const type = (message as { type?: string } | null)?.type;
     if (type === "loadSession" || type === "initializeEmpty") this.trajectory.invalidate();
@@ -336,6 +362,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.postToWebview(this.webviewView.webview, message);
+    if (type === "loadSession" || type === "initializeEmpty") this.sendAgents(true);
   }
 
   private postToWebview(webview: vscode.Webview, message: unknown): void {
@@ -371,7 +398,8 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       if (msg.type === "trajectoryEdit" || msg.type === "trajectoryDelete") {
         try {
           const sessionId = this.sessionManager.getActiveSessionId();
-          if (!sessionId || msg.sessionId !== sessionId) throw new Error("This session is no longer active.");
+          if (!sessionId || msg.sessionId !== sessionId || this.trajectorySnapshots.get(panel)?.sessionId !== sessionId)
+            throw new Error("This session is no longer active.");
           const snapshot = buildTrajectory(
             this.sessionManager.getSession(sessionId),
             this.sessionManager.listSessionMessages(sessionId)
@@ -501,7 +529,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
       }
 
       // 发送更新后的会话列表（可能创建了新会话）
-      const sessions = this.sessionManager.listSessions();
+      const sessions = this.sessionManager.listMainSessions();
       const sessionsList = sessions.map((s) => ({
         id: s.id,
         summary: s.summary || "Untitled",

@@ -92,7 +92,18 @@ export type PromptSubmission = PermissionReply & {
   planMode?: boolean;
   isAnswers?: boolean;
   savedDraft?: PromptDraft;
-  command?: "new" | "resume" | "worktree" | "fork" | "continue" | "compact" | "copy" | "undo" | "mcp" | "exit";
+  command?:
+    | "new"
+    | "resume"
+    | "subagents"
+    | "worktree"
+    | "fork"
+    | "continue"
+    | "compact"
+    | "copy"
+    | "undo"
+    | "mcp"
+    | "exit";
 };
 
 export type PromptDraft = {
@@ -105,6 +116,7 @@ export type PromptDraft = {
 
 type Props = {
   projectRoot: string;
+  agentName?: string;
   skills: SkillInfo[];
   modelConfig: ModelConfigSelection;
   reasoningSummary: ReasoningSummaryMode;
@@ -112,6 +124,7 @@ type Props = {
   promptHistory: string[];
   getPromptHistory?: () => string[];
   busy: boolean;
+  canInterrupt?: boolean;
   pendingMessageCount?: number;
   cursorLayoutKey?: string;
   loadingText?: string | null;
@@ -153,6 +166,7 @@ export const PromptInput = React.memo(function PromptInput({
   editingQueuedMessage,
   onCancelQueueEdit,
   projectRoot,
+  agentName,
   skills,
   modelConfig,
   reasoningSummary,
@@ -160,6 +174,7 @@ export const PromptInput = React.memo(function PromptInput({
   promptHistory,
   getPromptHistory = () => promptHistory,
   busy,
+  canInterrupt = busy,
   pendingMessageCount = 0,
   cursorLayoutKey,
   loadingText,
@@ -296,7 +311,7 @@ export const PromptInput = React.memo(function PromptInput({
     loadingText && loadingText.trim()
       ? `${loadingText}${processOrPasteHint}`
       : `enter queue · esc interrupt${processOrPasteHint}`;
-  const promptFooter = usePromptFooter(projectRoot, busy, screenWidth);
+  const promptFooter = usePromptFooter(projectRoot, busy, screenWidth, agentName);
   const footerText = statusMessage
     ? statusMessage
     : editingQueuedMessage
@@ -350,10 +365,11 @@ export const PromptInput = React.memo(function PromptInput({
   );
   useTerminalExtendedKeys(stdout, terminalActive);
   useBracketedPaste(stdout, terminalActive);
+  // Spinner-only redraws can hide Ink's positioned cursor even when the prompt is idle.
   const terminalCursorActive = usePromptTerminalCursor(
     search ? searchTextRef : inputTextRef,
     search ? { row: 0, column: searchFooter.column } : cursorPlacement,
-    !busy && (search ? terminalActive && Boolean(stdout.isTTY) : usePositionedCursor),
+    !canInterrupt && (search ? terminalActive && Boolean(stdout.isTTY) : usePositionedCursor),
     `${promptCursorLayoutKey}:${search ? "search" : "input"}`
   );
   useHiddenTerminalCursor(stdout, terminalActive && !terminalCursorActive);
@@ -476,7 +492,7 @@ export const PromptInput = React.memo(function PromptInput({
         if (showFileMentionMenu) {
           return;
         }
-        if (busy) {
+        if (canInterrupt) {
           onInterrupt(canRestorePrompt);
           setStatusMessage("Interrupting…");
         }
@@ -522,7 +538,7 @@ export const PromptInput = React.memo(function PromptInput({
       }
 
       if (key.ctrl && (input === "c" || input === "C")) {
-        if (busy) {
+        if (canInterrupt) {
           onInterrupt(canRestorePrompt);
           setStatusMessage("Interrupting…");
         } else if (!isEmpty(buffer)) {
@@ -952,6 +968,11 @@ export const PromptInput = React.memo(function PromptInput({
     if (item.kind === "init") {
       onSubmit(buildInitPromptSubmission(selectedSkills));
       resetPromptInput();
+      return;
+    }
+    if (item.kind === "subagents") {
+      onSubmit({ text: "", imageUrls: [], command: item.kind, savedDraft: snapshotDraft() });
+      clearSlashToken();
       return;
     }
     if (item.kind === "resume" || item.kind === "worktree") {

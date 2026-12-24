@@ -43,6 +43,7 @@ test("session statuses map to the appropriate title indicator", () => {
   const expected = {
     pending: "busy",
     processing: "busy",
+    waiting_for_agent: "busy",
     waiting_for_user: "attention",
     ask_permission: "attention",
     completed: "idle",

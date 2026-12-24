@@ -8,6 +8,7 @@ import { fileURLToPath } from "url";
 import corePackage from "../package.json" with { type: "json" };
 import { findGitBashPath, resolveShellPath } from "./common/shell-utils";
 import { supportsMultimodal, type MultimodalMode } from "./common/model-capabilities";
+import { SUBAGENT_NAME_PATTERN } from "./subagent";
 
 const SUMMARY_OPEN_TAG = "<compacted-summary>";
 const SUMMARY_CLOSE_TAG = "</compacted-summary>";
@@ -63,6 +64,7 @@ export const CHECKPOINT_PREAMBLE =
 const SYSTEM_PROMPT_BASE = `You are a helpful software engineer assistant.`;
 
 export type PromptToolOptions = {
+  subagentEnabled?: boolean;
   model?: string;
   multimodal?: MultimodalMode;
   webSearchEnabled?: boolean;
@@ -104,6 +106,7 @@ function readToolDocs(extensionRoot: string, options: PromptToolOptions = {}): s
   const docs = entries
     .filter((entry) => entry.endsWith(".md") || entry.endsWith(".md.ejs"))
     .filter((entry) => options.nonInteractive !== true || entry !== "ask-user-question.md")
+    .filter((entry) => options.subagentEnabled !== false || entry !== "subagent.md")
     .sort()
     .map((entry) => {
       const fullPath = path.join(toolsDir, entry);
@@ -706,6 +709,30 @@ export function getTools(_options: PromptToolOptions = {}, externalTools: ToolDe
             },
           },
           required: ["prompt", "image_path"],
+          additionalProperties: false,
+        },
+      },
+    });
+  }
+
+  if (_options.subagentEnabled !== false) {
+    tools.push({
+      type: "function",
+      function: {
+        name: "subagent",
+        description: "Delegate a self-contained task to a background agent in the same workspace.",
+        parameters: {
+          type: "object",
+          properties: {
+            description: { type: "string", description: "Short task description in the user's language." },
+            prompt: { type: "string", description: "Complete task with all necessary context." },
+            name: {
+              type: "string",
+              description: "Optional unique sibling name. Defaults to agent-N. The name lead is reserved.",
+              pattern: SUBAGENT_NAME_PATTERN.source,
+            },
+          },
+          required: ["description", "prompt"],
           additionalProperties: false,
         },
       },

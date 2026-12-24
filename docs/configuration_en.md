@@ -52,6 +52,7 @@ The following are all the top-level fields supported in `settings.json`, along w
 | `mcpServers`       | object  | MCP server configurations (keys are service names, values are McpServerConfig objects) |
 | `temperature`      | number  | Sampling temperature for LLM, from `0` to `2`                 |
 | `permissions`      | object  | Permission policy and additional `addWorkingDirs` workspace roots (see [permission_en.md](./permission_en.md)) |
+| `subagent`         | object  | Limits on nesting depth and active subagents (see the [subagent guide](./agents_en.md)) |
 | `enabledSkills`    | object  | Per-skill enable/disable map, keyed by skill name                           |
 | `statusline`       | object  | Status line plugins (see [statusline_en.md](./statusline_en.md))            |
 | `history` | object | Persistence and size limit for user input history |
@@ -211,6 +212,28 @@ The script receives a search query as an argument and outputs results in JSON fo
 Deep Code supports the latest [DeepSeek official web search API](https://api-docs.deepseek.com/guides/search). Set `deepseekSearchApiEnabled: true` to enable it when the `BASE_URL` is `https://api.deepseek.com`. According to the official documentation as of October 30, 2026, web search is billed per request, rather than by tokens or the number of results returned, at $0.75 per 1,000 successful requests.
 
 `deepseekSearchApiEnabled` defaults to `false`. If this option is off or you use a different API address, Deep Code uses your `webSearchTool` script if configured. Otherwise, it uses the default search.
+
+#### `subagent` — Subagent Limits
+
+Set `subagent` in `settings.json` to control when agents can create new subagents. This example lets direct subagents delegate one level further and allows up to four active subagents across the entire tree.
+
+```json
+{
+  "subagent": {
+    "maxDepth": 2,
+    "maxActiveSubagents": 4
+  }
+}
+```
+
+| Field | Valid values | Default | Description |
+| ----- | ------------ | ------- | ----------- |
+| `maxDepth` | Non-negative integer | `1` | The main agent is at depth `0`. Set this to `0` to disable subagent creation or `1` to let only the main agent create subagents. |
+| `maxActiveSubagents` | Positive integer | `8` | Subagents at all depths share this limit. Subagents waiting for approval or a user response count toward the limit. The main agent is excluded. |
+
+Once the tree reaches the active subagent limit, new delegation requests fail. Wait for a subtask to finish before trying again.
+
+For each field, Deep Code uses the first valid value from project settings, user settings, then the default. If the project sets only `maxDepth`, your user setting for `maxActiveSubagents` still applies.
 
 #### `enabledSkills` — Skill Enablement
 

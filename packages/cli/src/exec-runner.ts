@@ -21,7 +21,9 @@ type ExecSessionManager = Pick<
   | "handleUserPrompt"
   | "initMcpServers"
   | "interruptActiveSession"
+  | "listAgentTree"
   | "setActiveSessionId"
+  | "waitForAgentTreeIdle"
 >;
 
 interface SignalTarget {
@@ -58,7 +60,7 @@ const defaultDependencies: ExecRunnerDependencies = {
   writeStderrLine,
 };
 
-/** Run exactly one model turn without mounting Ink or requiring a TTY. */
+/** Run a prompt and its delegated tasks without mounting Ink or requiring a TTY. */
 export async function runExecMode(
   options: ExecRunnerOptions,
   dependencies: Partial<ExecRunnerDependencies> = {}
@@ -86,7 +88,9 @@ export async function runExecMode(
       nonInteractive: true,
       onAssistantMessage: (message, shouldConnect) => {
         // Ignore transient notices and tool messages; retain model responses.
-        if (shouldConnect && message.role === "assistant") result.message = message;
+        if (shouldConnect && message.role === "assistant" && message.sessionId === manager?.getActiveSessionId()) {
+          result.message = message;
+        }
       },
     });
 
@@ -125,6 +129,7 @@ export async function runExecMode(
 
     await manager.handleUserPrompt({ text: prompt }, { sessionId: options.sessionId });
     const sessionId = manager.getActiveSessionId();
+    if (sessionId) await manager.waitForAgentTreeIdle(sessionId);
     const session = sessionId ? manager.getSession(sessionId) : null;
 
     if (interrupted || session?.status === "interrupted") {
@@ -137,11 +142,14 @@ export async function runExecMode(
       deps.writeStderrLine("Execution failed before a session was created.");
       return 1;
     }
-    if (session.status === "ask_permission") {
-      deps.writeStderrLine(formatPermissionConfirmationError(session.askPermissions, settings.permissions));
+    const waiting = manager
+      .listAgentTree(session.id)
+      .find((entry) => entry.status === "ask_permission" || entry.status === "waiting_for_user");
+    if (waiting?.status === "ask_permission") {
+      deps.writeStderrLine(formatPermissionConfirmationError(waiting.askPermissions, settings.permissions));
       return 1;
     }
-    if (session.status === "waiting_for_user") {
+    if (waiting?.status === "waiting_for_user") {
       deps.writeStderrLine("Execution requires user input, which is unavailable in --exec mode.");
       return 1;
     }
