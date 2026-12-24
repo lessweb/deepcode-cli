@@ -85,6 +85,10 @@ function createMockSessionManager(options?: { sessions?: any[]; messages?: any[]
     isSessionRunning: () => false,
     dispose: () => {},
     listSessions: () => sessions,
+    listAgentTree: (id: string) => {
+      const root = sessions.find((s) => s.id === id)?.subagent?.rootSessionId ?? id;
+      return sessions.filter((s) => s.id === root || s.subagent?.rootSessionId === root);
+    },
     getSession: (id: string) => sessions.find((s: any) => s.id === id) ?? null,
     getActiveSessionId: () => activeSessionId,
     setActiveSessionId: (id: string | null) => {
@@ -121,6 +125,42 @@ function createDeps(options?: Parameters<typeof createMockSessionManager>[0]): P
 }
 
 // --- handleWebviewMessage routing ---
+
+test("a pending parent request does not block switching to a child for permission review", async () => {
+  const deps = createDeps({
+    sessions: [
+      { id: "parent", status: "completed" },
+      { id: "child", status: "ask_permission", subagent: { rootSessionId: "parent", parentSessionId: "parent" } },
+      { id: "other", status: "completed" },
+    ],
+  });
+  const manager = deps.sessionManager;
+  let finish!: () => void;
+  const prompts: string[] = [];
+  manager.handleUserPrompt = async (prompt) => {
+    prompts.push(prompt.text ?? "");
+    if (prompt.text === "parent task") await new Promise<void>((resolve) => (finish = resolve));
+  };
+  const running = handleWebviewMessage({ type: "userPrompt", prompt: "parent task" }, deps);
+  await handleWebviewMessage({ type: "selectAgent", from: "parent", sessionId: "other" }, deps);
+  assert.equal(manager.getActiveSessionId(), "parent");
+  await handleWebviewMessage({ type: "selectAgent", from: "parent", sessionId: "child" }, deps);
+  assert.equal(manager.getActiveSessionId(), "child");
+  const loaded = deps.messages.find((m: any) => m.type === "loadSession") as any;
+  assert.equal(loaded.status, "ask_permission");
+  assert.deepEqual(
+    loaded.sessions.map((s: any) => s.id),
+    ["parent", "other"]
+  );
+  assert.equal(loaded.sessions[0].currentMain, true);
+  await handleWebviewMessage({ type: "userPrompt", sessionId: "parent", prompt: "stale reply" }, deps);
+  await handleWebviewMessage({ type: "userPrompt", sessionId: "child", prompt: "/continue" }, deps);
+  assert.deepEqual(prompts, ["parent task", "/continue"]);
+  deps.messages.length = 0;
+  finish();
+  await running;
+  assert.ok(deps.messages.every((m: any) => m.type === "undoState" && m.sessionId === "child"));
+});
 
 test("selecting a session reads one page and older requests advance only the current cursor", async () => {
   const deps = createDeps();
@@ -236,18 +276,25 @@ function interruptComposer(sessionId: string | null) {
     return html.slice(from, to);
   }
   const sent: unknown[] = [];
-  let pressEscape!: () => void;
+  let keydown!: (event: unknown) => void;
   const state = {
     document: {
       addEventListener(type: string, listener: (event: unknown) => void) {
         assert.equal(type, "keydown");
-        pressEscape = () => listener({ key: "Escape", preventDefault() {} });
+        keydown = listener;
       },
     },
+    window: { getSelection: () => ({ isCollapsed: true }) },
     undoDialog: { open: false },
     sessionDropdown: { classList: { contains: () => false } },
     currentSessionId: sessionId,
     currentSessionStatus: "pending",
+    commandBusy: false,
+    planImplementationRunning: false,
+    undoState: { busy: false },
+    sendIcon: { style: { display: "" } },
+    stopIcon: { style: { display: "" } },
+    sendButton: { title: "", disabled: false },
     editingQueue: null,
     undoRequest: null,
     composerState: { planMode: false },
@@ -258,6 +305,8 @@ function interruptComposer(sessionId: string | null) {
     promptInput: {
       value: "",
       readOnly: false,
+      selectionStart: 0,
+      selectionEnd: 0,
       focus: () => {
         state.focused = true;
       },
@@ -267,23 +316,30 @@ function interruptComposer(sessionId: string | null) {
     },
     getAttachedImageUrls: () => state.images,
     attachmentManager: {
+      clear() {},
       setImageUrls: (urls: string[]) => {
         state.images = urls;
       },
     },
     vscode: { postMessage: (message: unknown) => sent.push(message) },
     crypto: globalThis.crypto,
-    setLoading() {},
+    updateLoadingBubble() {},
+    removeStreamingBubble() {},
+    updateSendIconState() {},
+    updateAskUserQuestionInteractivity() {},
+    renderPermissionPrompt() {},
+    renderPlanImplementation() {},
     renderSkillsTags() {},
     renderPlanMode() {},
     updateComposerInput() {},
     renderUndo() {},
     closeUndo() {},
-    isProcessing: () => true,
   };
   const context = vm.createContext(state);
   vm.runInContext(
-    section("function composerDraft()", "function closeUndo()") +
+    section("function isBusyStatus(", "const planImplementationMenu") +
+      section("function setLoading(", "function updateSendIconState()") +
+      section("function composerDraft()", "function closeUndo()") +
       section("function interruptRequest()", "// Restore the draft belonging") +
       section("function sendPrompt(", 'sessionSelector.addEventListener("click"'),
     context
@@ -291,9 +347,30 @@ function interruptComposer(sessionId: string | null) {
   const result = section('if (message.type === "undoResult")', 'if (message.type === "planImplementation")');
   return {
     state,
+    waitForAgent() {
+      vm.runInContext('setLoading(false, "waiting_for_agent")', context);
+    },
+    sendByEnter() {
+      Object.assign(context, {
+        availableSkills: [],
+        DeepcodeComposer: { buildComposerCommands: () => [], resolveSlashSubmission: () => null },
+        missingWorktree: { hidden: true },
+        pendingPermissionReply: null,
+        saveComposerState() {},
+        autoResizePrompt() {},
+        sendUserPromptText: (prompt: string) => sent.push({ type: "userPrompt", prompt }),
+      });
+      vm.runInContext("sendPrompt(true)", context);
+      return sent.at(-1);
+    },
+    ctrlC() {
+      let prevented = false;
+      keydown({ key: "c", ctrlKey: true, target: state.promptInput, preventDefault: () => (prevented = true) });
+      return { prevented, message: sent.at(-1) };
+    },
     interrupt(stopButton = false) {
       if (stopButton) vm.runInContext("sendPrompt(false)", context);
-      else pressEscape();
+      else keydown({ key: "Escape", preventDefault() {} });
       return sent.at(-1);
     },
     receive(message: unknown) {
@@ -301,6 +378,50 @@ function interruptComposer(sessionId: string | null) {
     },
   };
 }
+
+test("Stop, Escape and Ctrl+C interrupt the waiting agent tree without withdrawing a prompt", async () => {
+  for (const gesture of ["Stop", "Escape", "Ctrl+C"]) {
+    const deps = createDeps({ sessions: [{ id: "main", status: "waiting_for_agent" }] });
+    let interrupted = 0;
+    deps.sessionManager.interruptActiveSession = () => interrupted++;
+    const composer = interruptComposer("main");
+    composer.waitForAgent();
+    const { state } = composer;
+    assert.equal(state.sendButton.title, "Stop");
+    assert.equal(state.stopIcon.style.display, "block");
+    const message = gesture === "Ctrl+C" ? composer.ctrlC().message : composer.interrupt(gesture === "Stop");
+    assert.deepEqual({ ...(message as object) }, { type: "interrupt", sessionId: "main" });
+    await handleWebviewMessage(message, deps);
+    assert.equal(interrupted, 1);
+    assert.equal(state.currentSessionStatus, "interrupted");
+    assert.equal(state.sendButton.title, "Send");
+    deps.sessionManager.setActiveSessionId("other");
+    await handleWebviewMessage(message, deps);
+    assert.equal(interrupted, 1);
+  }
+});
+
+test("Ctrl+C preserves copying and the draft while waiting for agents", () => {
+  const composer = interruptComposer("main");
+  const { state } = composer;
+  composer.waitForAgent();
+  state.promptInput.value = "draft";
+  state.promptInput.selectionEnd = 5;
+  assert.deepEqual(composer.ctrlC(), { prevented: false, message: undefined });
+  state.promptInput.selectionStart = 5;
+  state.window.getSelection = () => ({ isCollapsed: false });
+  assert.deepEqual(composer.ctrlC(), { prevented: false, message: undefined });
+  state.window.getSelection = () => ({ isCollapsed: true });
+  assert.equal(composer.ctrlC().prevented, true);
+  assert.equal(state.promptInput.value, "draft");
+});
+
+test("Enter sends a follow-up directly while waiting for agents", () => {
+  const composer = interruptComposer("main");
+  composer.waitForAgent();
+  composer.state.promptInput.value = "follow up";
+  assert.deepEqual(composer.sendByEnter(), { type: "userPrompt", prompt: "follow up" });
+});
 
 for (const fresh of [false, true]) {
   test(`${fresh ? "initial" : "existing"} session interrupt restores the preparing draft and keeps later prompts`, async () => {

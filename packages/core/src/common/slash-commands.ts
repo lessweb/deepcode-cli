@@ -10,6 +10,7 @@ export type SlashCommandKind =
   | "new"
   | "init"
   | "resume"
+  | "subagents"
   | "worktree"
   | "fork"
   | "continue"
@@ -77,6 +78,12 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
     name: "resume",
     label: "/resume",
     description: "Pick a previous conversation to continue",
+  },
+  {
+    kind: "subagents",
+    name: "subagents",
+    label: "/subagents",
+    description: "Switch between the main agent and its subagents",
   },
   {
     kind: "worktree",

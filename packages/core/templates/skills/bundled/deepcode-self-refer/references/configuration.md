@@ -52,6 +52,7 @@ Deep Code 使用 `settings.json` 设置文件进行持久化配置，支持两�
 | `mcpServers`         | object    | MCP 服务器配置（键为服务名，值为 McpServerConfig 对象）              |
 | `temperature`        | number    | 模型采样温度，范围 `0` 到 `2`                           |
 | `permissions`        | object    | 权限策略及 `addWorkingDirs` 额外工作目录配置（参见 [permission.md](./permission.md)） |
+| `subagent`           | object    | 子 agent 的嵌套深度和活跃数量限制（参见[子 agent 使用指南](./agents.md)） |
 | `enabledSkills`      | object    | 按 skill 名称启用或禁用 skill 的配置                                 |
 | `statusline`         | object    | 状态栏插件配置(参见 [statusline.md](./statusline.md))               |
 | `history` | object | 用户输入历史的保存和大小限制 |
@@ -211,6 +212,28 @@ Deep Code 内置免费可用的 Web Search 工具。如果需要自定义搜索�
 Deep Code 支持最新的[DeepSeek官方网页搜索API](https://api-docs.deepseek.com/zh-cn/guides/search)。设置 `deepseekSearchApiEnabled: true`，且当前连接的 `BASE_URL` 为 `https://api.deepseek.com` 时启用。按照官方文档介绍（截止2026-10-30），网页搜索按请求次数计费，不按 token 或返回结果条数计费，网页搜索每 1,000 次成功请求	5元。
 
 `deepseekSearchApiEnabled` 默认值为 `false`。关闭开关或使用其他 API 地址时，优先使用已配置的 `webSearchTool`，否则使用默认搜索。
+
+#### `subagent` — 子 agent 限制
+
+在 `settings.json` 中设置 `subagent`，控制何时可以创建新的子 agent。以下配置允许子 agent 再委派一层任务，整棵 agent 树共用 4 个活跃子 agent 名额。
+
+```json
+{
+  "subagent": {
+    "maxDepth": 2,
+    "maxActiveSubagents": 4
+  }
+}
+```
+
+| 子字段 | 取值 | 默认值 | 说明 |
+| ------ | ---- | ------ | ---- |
+| `maxDepth` | 非负整数 | `1` | 主 agent 的深度为 `0`。设为 `0` 禁止创建子 agent，设为 `1` 时只有主 agent 可以创建子 agent。 |
+| `maxActiveSubagents` | 正整数 | `8` | 同一棵树中所有层级的子 agent 共用此上限。等待授权或用户回答的子 agent 也占用名额，主 agent 不计入。 |
+
+达到数量上限后，新的委派请求会失败。可以等已有子任务结束后再试。
+
+两个字段分别取项目设置、用户设置、默认值中的第一个有效值。若项目只设置了 `maxDepth`，用户设置中的 `maxActiveSubagents` 仍然生效。
 
 #### `enabledSkills` — Skill 启用配置
 

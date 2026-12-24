@@ -192,6 +192,7 @@ test("read-only history preserves the draft and prevents sending while allowing 
     promptInput: { value: "do something" },
     sendButton: { disabled: false },
     isProcessing: () => false,
+    canInterrupt: () => false,
     getAttachedImageUrls: () => [],
     DeepcodeComposer: {
       buildComposerCommands: () => [],

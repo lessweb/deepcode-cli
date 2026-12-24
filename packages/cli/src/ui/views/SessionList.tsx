@@ -6,6 +6,9 @@ import { truncate } from "../components/MessageView/utils";
 type Props = {
   sessions: SessionEntry[];
   activeSessionId?: string | null;
+  currentMainId?: string;
+  agents?: boolean;
+  hasSubagents?: (sessionId: string) => boolean;
   worktreePath?: string;
   isMissing?: (session: SessionEntry) => boolean;
   onSelect: (sessionId: string) => void;
@@ -26,6 +29,12 @@ export function filterSessions(sessions: SessionEntry[], query: string): Session
 
   const lowerQuery = query.toLowerCase().trim();
   return sessions.filter((session) => {
+    if (
+      session.subagent?.name.toLowerCase().includes(lowerQuery) ||
+      session.subagent?.description.toLowerCase().includes(lowerQuery)
+    ) {
+      return true;
+    }
     if (session.summary && session.summary.toLowerCase().includes(lowerQuery)) {
       return true;
     }
@@ -45,6 +54,9 @@ export function filterSessions(sessions: SessionEntry[], query: string): Session
 export function SessionList({
   sessions,
   activeSessionId,
+  currentMainId,
+  agents,
+  hasSubagents,
   worktreePath,
   isMissing,
   onSelect,
@@ -52,7 +64,14 @@ export function SessionList({
   onDelete,
   onRename,
 }: Props): React.ReactElement {
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() =>
+    agents
+      ? Math.max(
+          0,
+          sessions.findIndex((entry) => entry.id === activeSessionId)
+        )
+      : 0
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [confirmDeleteSessionId, setConfirmDeleteSessionId] = useState<string | null>(null);
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null);
@@ -291,7 +310,7 @@ export function SessionList({
         <Box paddingX={1} flexDirection="column">
           <Box>
             <Text bold color="cyanBright">
-              Resume a session
+              {agents ? "Switch agent" : "Resume a session"}
             </Text>
             <Text bold color="#229ac3">
               {" "}
@@ -354,7 +373,9 @@ export function SessionList({
                           {...(isSelected ? { bold: true } : {})}
                           color={isSelected ? "#229ac3" : undefined}
                         >
-                          {formatSessionTitle(session.summary || "Untitled")}
+                          {agents
+                            ? formatSessionTitle(session.subagent?.name || "Main agent")
+                            : formatSessionTitle(session.summary || "Untitled")}
                         </Text>
                       )}
                       <Box flexShrink={0}>
@@ -364,14 +385,20 @@ export function SessionList({
                           <Text dimColor>
                             {" "}
                             ({formatSessionStatus(session.status)}){isMissing?.(session) ? " (missing worktree)" : ""}
-                            {session.id === activeSessionId ? " ← current" : ""}
+                            {session.id === activeSessionId
+                              ? " ← current"
+                              : session.id === currentMainId
+                                ? " ← current main"
+                                : ""}
                           </Text>
                         )}
                       </Box>
                     </Box>
                     <Box width="100%">
-                      <Text dimColor>
-                        {formatTimestamp(session.updateTime)} · {session.id}
+                      <Text dimColor wrap="truncate-end">
+                        {agents
+                          ? formatSessionTitle(session.subagent?.description || session.summary || "Untitled")
+                          : `${formatTimestamp(session.updateTime)} · ${session.id}`}
                       </Text>
                     </Box>
                   </Box>
@@ -404,7 +431,11 @@ export function SessionList({
             </Box>
           ) : confirmDeleteSessionId ? (
             <Box>
-              <Text color="yellow">Delete this session? </Text>
+              <Text color="yellow">
+                {hasSubagents?.(confirmDeleteSessionId)
+                  ? "Delete this session and all its subagents? "
+                  : "Delete this session? "}
+              </Text>
               <Text bold color="green">
                 Enter
               </Text>
@@ -422,7 +453,9 @@ export function SessionList({
           ) : (
             <Box>
               <Text dimColor>
-                Type to search · ↑/↓ navigate · PgUp/PgDn page · Enter select · Esc cancel · Del delete · Ctrl+r rename
+                Type to search · ↑/↓ navigate · PgUp/PgDn page · Enter select · Esc cancel
+                {onDelete && " · Del delete"}
+                {onRename && " · Ctrl+r rename"}
               </Text>
             </Box>
           )}
@@ -456,6 +489,7 @@ export function formatSessionStatus(status: SessionStatus): string {
       return "running";
     case "pending":
       return "pending";
+    case "waiting_for_agent":
     case "waiting_for_user":
       return "waiting";
     case "failed":

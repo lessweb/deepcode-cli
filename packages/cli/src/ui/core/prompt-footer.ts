@@ -3,8 +3,9 @@ import { formatHomeRelativePath } from "./display-path";
 
 const shortcuts = "? shortcuts";
 const hints = `/ commands · ${shortcuts}`;
-const suffix = ` · ${hints}`;
+const hintSuffix = ` · ${hints}`;
 const branchSeparator = " ⎇ ";
+const agentPrefix = "🤖 ";
 const graphemes = new Intl.Segmenter();
 
 function singleLine(value: string): string {
@@ -25,11 +26,16 @@ function truncateStart(value: string, width: number): string {
   return "…" + value.slice(start);
 }
 
-export function formatPromptFooter(projectRoot: string, branch: string, width: number): string {
+export function formatPromptFooter(projectRoot: string, branch: string, width: number, agentName?: string): string {
   if (width < stringWidth(shortcuts)) return width >= 1 ? "?" : "";
   if (width < stringWidth(hints)) return shortcuts;
+  const contextWidth = width - stringWidth(hintSuffix);
+  if (contextWidth < 1) return hints;
+  const prefix = agentName && contextWidth > stringWidth(agentPrefix) ? agentPrefix : "";
+  const agent = agentName ? prefix + truncateStart(singleLine(agentName), contextWidth - stringWidth(prefix)) : "";
+  const suffix = agent ? ` · ${agent}${hintSuffix}` : hintSuffix;
   const available = width - stringWidth(suffix);
-  if (available < 1) return hints;
+  if (available < 1) return agent + hintSuffix;
 
   const cwd = singleLine(formatHomeRelativePath(projectRoot));
   const fields = available - stringWidth(branchSeparator);

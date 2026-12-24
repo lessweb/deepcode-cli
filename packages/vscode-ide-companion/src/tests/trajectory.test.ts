@@ -129,6 +129,112 @@ class FakePanel implements TrajectoryPanel {
   }
 }
 
+const reviewer: SessionEntry = {
+  ...session,
+  id: "reviewer",
+  status: "processing",
+  subagent: {
+    rootSessionId: "s1",
+    parentSessionId: "s1",
+    name: "reviewer",
+    description: "Review the parser",
+    toolCallId: "delegate",
+    depth: 1,
+  },
+};
+
+test("trajectory shows the parent waiting while the child is still running", () => {
+  const parent: SessionEntry = { ...session, status: "waiting_for_agent" };
+  const snapshot = buildTrajectory(parent, [], [parent, reviewer]);
+  assert.equal(snapshot.status, "waiting_for_agent");
+  assert.deepEqual(
+    snapshot.agents?.map((agent) => agent.status),
+    ["waiting_for_agent", "processing"]
+  );
+});
+
+test("delegations and results link only to direct children, including in compacted history", () => {
+  const checker: SessionEntry = {
+    ...reviewer,
+    id: "checker",
+    subagent: { ...reviewer.subagent!, parentSessionId: reviewer.id, name: "reviewer/checker", depth: 2 },
+  };
+  const tree = [session, reviewer, checker];
+  const messages = [
+    message("u", "user"),
+    message("a", "assistant", {
+      messageParams: { tool_calls: [{ id: "delegate", function: { name: "subagent", arguments: "{}" } }] },
+    }),
+    message("r", "tool", { messageParams: { tool_call_id: "delegate" }, compacted: true }),
+    message("result", "user", {
+      meta: { subagentResult: { sessionId: "reviewer", toolCallId: "delegate", name: "reviewer" } },
+    }),
+    message("next-result", "user", {
+      content: "follow-up",
+      meta: { subagentResult: { sessionId: "reviewer", toolCallId: "delegate", name: "reviewer", runId: "next" } },
+    }),
+  ];
+  const snapshot = buildTrajectory(session, messages, tree);
+  assert.deepEqual(
+    snapshot.agents?.map((agent) => agent.name),
+    ["Main agent", "reviewer", "reviewer/checker"]
+  );
+  assert.equal(snapshot.records[2].agent?.id, reviewer.id);
+  assert.equal(snapshot.records[2].compacted, true);
+  assert.equal(snapshot.records[3].agent?.id, reviewer.id);
+  assert.equal(snapshot.records[3].turnId, "u");
+  assert.equal(snapshot.records[3].kind, "context");
+  assert.equal(snapshot.records[4].agent?.id, reviewer.id);
+  assert.equal(snapshot.records[4].content, "follow-up");
+  assert.equal(snapshot.records[4].kind, "context");
+  const child = buildTrajectory(reviewer, messages, tree, session.id);
+  assert.equal(child.readOnly, true);
+  assert.ok(child.records.every((record) => !record.editable));
+  assert.equal(child.records[2].agent?.id, checker.id);
+  assert.equal(child.records[3].agent, undefined);
+  assert.equal(buildTrajectory(session, messages).records[2].agent, undefined);
+});
+
+test("panel navigation stays within the chat tree and selects only the matching stream", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const panel = new FakePanel();
+  const sent: Array<[string | null, string | undefined]> = [];
+  const tree = [session, reviewer];
+  const controller = new TrajectoryController({
+    createPanel: () => panel,
+    activeSessionId: () => session.id,
+    readSnapshot: (id) => buildTrajectory(tree.find((entry) => entry.id === id) ?? session, [], tree, session.id),
+    send: (_, snapshot, progress) => sent.push([snapshot.sessionId, progress?.requestId]),
+  });
+  controller.open();
+  panel.receive({ type: "trajectoryReady" });
+  t.mock.timers.tick(100);
+  panel.receive({ type: "trajectorySelect", sessionId: reviewer.id });
+  for (const { id } of tree) {
+    controller.stream({
+      sessionId: id,
+      requestId: id,
+      phase: "update",
+      startedAt: "now",
+      estimatedTokens: 1,
+      formattedTokens: "1",
+    });
+  }
+  t.mock.timers.tick(100);
+  panel.receive({ type: "trajectorySelect", sessionId: "other-tree" });
+  controller.invalidate();
+  t.mock.timers.tick(100);
+  panel.receive({ type: "trajectorySelect", sessionId: session.id });
+  t.mock.timers.tick(100);
+  assert.deepEqual(sent, [
+    ["s1", undefined],
+    ["reviewer", "reviewer"],
+    ["reviewer", "reviewer"],
+    ["s1", "s1"],
+  ]);
+  controller.dispose();
+});
+
 function setup() {
   const panels: FakePanel[] = [];
   const sent: Array<{ snapshot: TrajectorySnapshot; progress: unknown }> = [];

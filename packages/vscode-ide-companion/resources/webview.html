@@ -167,6 +167,11 @@
         </div>
       </div>
 
+      <div id="agentNavigation" hidden>
+        <select id="agentPicker" aria-label="Switch agent"></select>
+        <button type="button" id="waitingAgent" hidden></button>
+      </div>
+
       <!-- 聊天视图 -->
       <div class="chat-container" id="chatContainer">
         <div class="messages" id="messages" tabindex="0"></div>
@@ -361,6 +366,29 @@
       }
 
       let currentSessionId = null;
+      const agentPicker = document.getElementById("agentPicker");
+      const waitingAgent = document.getElementById("waitingAgent");
+      function selectAgent(sessionId) {
+        vscode.postMessage({ type: "selectAgent", from: currentSessionId, sessionId });
+        agentPicker.value = currentSessionId;
+      }
+      agentPicker.addEventListener("change", () => selectAgent(agentPicker.value));
+      waitingAgent.addEventListener("click", () => selectAgent(waitingAgent.dataset.sessionId));
+      function renderAgents(agents) {
+        document.getElementById("agentNavigation").hidden = agents.length < 2;
+        agentPicker.replaceChildren(...agents.map((agent) =>
+          new Option([agent.name, agent.status.replaceAll("_", " "), agent.description].filter(Boolean).join(" · "), agent.id)
+        ));
+        agentPicker.value = currentSessionId;
+        const waiting = agents.find((agent) => agent.id !== currentSessionId &&
+          ["ask_permission", "waiting_for_user"].includes(agent.status));
+        waitingAgent.hidden = !waiting;
+        if (waiting) {
+          waitingAgent.dataset.sessionId = waiting.id;
+          waitingAgent.textContent = waiting.status === "ask_permission" ? "Review permission" : "Reply";
+          waitingAgent.title = waiting.name;
+        }
+      }
       let commandBusy = false;
       let planImplementationRunning = false;
       let hasLoadedSession = false;
@@ -395,6 +423,11 @@
 
       function isProcessing() {
         return commandBusy || planImplementationRunning || undoState.busy || isBusyStatus(currentSessionStatus);
+      }
+
+      // Waiting agents can still accept prompts and slash commands.
+      function canInterrupt(processing = isProcessing()) {
+        return processing || currentSessionStatus === "waiting_for_agent";
       }
 
       const planImplementationMenu = document.getElementById("planImplementationMenu");
@@ -1493,7 +1526,10 @@
           return bubble;
         }
         const follow = isAtMessageBottom();
-        messages.appendChild(bubble);
+        // A final reply can arrive after the waiting indicator.
+        const waitingBubble = agentWait && currentThinkingBubbleElement;
+        messages.insertBefore(bubble, waitingBubble);
+        waitingBubble?.querySelector(".bubble-dot").classList.toggle("connect-to-prev", role !== "user");
         if (follow) scrollMessages(messages.scrollHeight);
         lastMessageRole = role;
 
@@ -1764,7 +1800,7 @@
         currentAskPermissions = [];
         currentSessionStatus = "interrupted";
         pendingPermissionReply = null;
-        vscode.postMessage({ type: "interrupt" });
+        vscode.postMessage({ type: "interrupt", sessionId: currentSessionId });
         renderPermissionPrompt();
         setLoading(false, currentSessionStatus);
       }
@@ -2165,8 +2201,13 @@
 
       let currentThinkingBubbleElement = null; // 当前 thinking 气泡 DOM 元素
       let currentLlmRetry = null;
+      let agentWait = null;
 
       function getThinkingContentText() {
+        if (agentWait) {
+          const seconds = Math.max(0, Math.floor((Date.now() - agentWait.startedAt) / 1000));
+          return `(${seconds}s)`;
+        }
         if (currentRunningProcesses && Object.keys(currentRunningProcesses).length > 0) {
           const firstPid = Object.keys(currentRunningProcesses)[0];
           const process = currentRunningProcesses[firstPid];
@@ -2197,7 +2238,7 @@
           statusEl.textContent = getThinkingContentText();
         }
         const previewEl = currentThinkingBubbleElement.querySelector(".thinking-preview");
-        const progress = currentLlmStreamProgress;
+        const progress = agentWait ? null : currentLlmStreamProgress;
         const showPreview = progress && !streamingBubble && progress.estimatedTokens > 1500 &&
           Date.now() - Date.parse(progress.startedAt) >= 3000 && !currentLlmRetry &&
           (!currentRunningProcesses || Object.keys(currentRunningProcesses).length === 0);
@@ -2242,7 +2283,7 @@
         header.innerHTML = `
           <span class="${dotClass}"></span>
           <span class="bubble-title">
-            <span class="bubble-title-text"><b>Thinking</b> <span class="thinking-status">${escapeHtml(statusText)}</span><span class="thinking-preview" hidden></span></span>
+            <span class="bubble-title-text"><b>${currentSessionStatus === "waiting_for_agent" ? "Waiting" : "Thinking"}</b> <span class="thinking-status">${escapeHtml(statusText)}</span><span class="thinking-preview" hidden></span></span>
           </span>
         `;
 
@@ -2265,6 +2306,32 @@
         });
       }
 
+      function updateLoadingBubble(isLoading) {
+        if (currentSessionStatus !== "waiting_for_agent") {
+          agentWait = null;
+        } else if (agentWait?.sessionId !== currentSessionId) {
+          agentWait = { sessionId: currentSessionId, startedAt: Date.now() };
+        } else if (currentThinkingBubbleElement?.parentNode === messages) {
+          // Repeated status updates should not restart the spinner or its timer.
+          return;
+        }
+
+        // 清除旧的计时器
+        if (loadingUpdateTimer !== null) {
+          clearInterval(loadingUpdateTimer);
+          loadingUpdateTimer = null;
+        }
+
+        if (isLoading || agentWait) {
+          // 创建 thinking bubble，连到上一条非 user 消息
+          const shouldConnect = lastMessageRole !== null && lastMessageRole !== "user";
+          createThinkingBubble(shouldConnect);
+          loadingUpdateTimer = setInterval(updateThinkingBubbleContent, 1000);
+        } else {
+          removeThinkingBubble();
+        }
+      }
+
       function setLoading(isLoading, status) {
         isLoading = isLoading || planImplementationRunning || undoState.busy;
         if (status !== undefined) {
@@ -2275,24 +2342,10 @@
           currentLlmStreamProgress = null;
           currentLlmRetry = null;
         }
-
-        // 清除旧的计时器
-        if (loadingUpdateTimer !== null) {
-          clearInterval(loadingUpdateTimer);
-          loadingUpdateTimer = null;
-        }
-
-        if (isLoading) {
-          // 创建 thinking bubble，连到上一条非 user 消息
-          const shouldConnect = lastMessageRole !== null && lastMessageRole !== "user";
-          createThinkingBubble(shouldConnect);
-          loadingUpdateTimer = setInterval(updateThinkingBubbleContent, 1000);
-        } else {
-          removeThinkingBubble();
-        }
+        updateLoadingBubble(isLoading);
 
         // 切换图标
-        if (isLoading) {
+        if (canInterrupt(isLoading)) {
           sendIcon.style.display = "none";
           stopIcon.style.display = "block";
           sendButton.title = "Stop";
@@ -2440,7 +2493,7 @@
         item.id = "picker-option-" + pickerRows.length;
         item.setAttribute("role", "option");
         item.append(title);
-        if (current) item.append(pickerLabel("picker-current", "← current"));
+        if (current || entry.currentMain) item.append(pickerLabel("picker-current", entry.currentMain ? "← current main" : "← current"));
         item.append(pickerLabel("session-dropdown-time", details));
         item.addEventListener("mousedown", (event) => event.preventDefault());
         item.addEventListener("click", () => activatePickerRow(entry));
@@ -2722,10 +2775,10 @@
 
       function interruptRequest() {
         const empty = !promptInput.value && !getAttachedImageUrls().length && !selectedSkills.length;
-        if (empty && !editingQueue && !undoRequest) {
+        if (currentSessionStatus !== "waiting_for_agent" && empty && !editingQueue && !undoRequest) {
           requestUndo("withdraw", null, undefined, "interrupt");
         } else {
-          vscode.postMessage({ type: "interrupt" });
+          vscode.postMessage({ type: "interrupt", sessionId: currentSessionId });
         }
         currentSessionStatus = "interrupted";
         setLoading(false, currentSessionStatus);
@@ -2733,7 +2786,15 @@
 
       // 按 Escape 关闭下拉框或中断当前请求
       document.addEventListener("keydown", (event) => {
+        if (event.isComposing || event.defaultPrevented) return;
         if (event.key !== "Escape") {
+          if (currentSessionStatus === "waiting_for_agent" && event.target === promptInput &&
+              event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c" &&
+              !editingQueue && !undoDialog.open && !sessionDropdown.classList.contains("show") &&
+              promptInput.selectionStart === promptInput.selectionEnd && window.getSelection()?.isCollapsed !== false) {
+            event.preventDefault();
+            interruptRequest();
+          }
           return;
         }
         if (undoDialog.open) {
@@ -2756,7 +2817,7 @@
           requestUndo("cancel", editingQueue.id);
           return;
         }
-        if (isProcessing()) {
+        if (canInterrupt()) {
           event.preventDefault();
           interruptRequest();
         }
@@ -2808,6 +2869,7 @@
         setLoading(true, "processing");
         vscode.postMessage({
           type: "userPrompt",
+          sessionId: currentSessionId,
           prompt: trimmed,
           skills: skills && skills.length > 0 ? skills : undefined,
           images: normalizedImages.length > 0 ? normalizedImages : undefined,
@@ -2822,7 +2884,7 @@
       function sendPrompt(fromKeyboard = false) {
         if (undoRequest) return;
         // 如果正在处理，则中断（不检查输入框内容）
-        if (isProcessing() && fromKeyboard !== true) {
+        if (canInterrupt() && fromKeyboard !== true) {
           interruptRequest();
           return;
         }
@@ -3075,6 +3137,10 @@
       window.addEventListener("message", (event) => {
         const message = event.data;
         Object.assign(imagePreviewUrls, message.imagePreviews || {});
+        if (message.type === "agents") {
+          if (message.sessionId === currentSessionId) renderAgents(message.agents);
+          return;
+        }
         if (message.type === "userMessageCommitted") {
           const bubble = Array.from(messages.children).find((item) => item.dataset.messageId === message.optimisticId);
           if (bubble) bubble.dataset.messageId = message.message.id;
@@ -3150,6 +3216,7 @@
         }
         if (message.type === "commandBusy") {
           commandBusy = Boolean(message.value);
+          agentPicker.disabled = waitingAgent.disabled = commandBusy;
           closeSlashMenu();
           setLoading(commandBusy || isBusyStatus(currentSessionStatus), currentSessionStatus);
           return;
@@ -3223,6 +3290,8 @@
           return;
         }
         if (message.type === "initializeEmpty" || message.type === "loadSession") {
+          planImplementationRunning = false;
+          currentLlmRetry = null;
           missingWorktree.hidden = !message.missing;
           setHistoryToken(message.historyToken);
           // Carry forward drafts saved before per-session draft storage was introduced.
@@ -3431,8 +3500,9 @@
             }
           }
 
-          // 如果是普通 assistant 消息（不是思考），说明本轮回复已完成，标记为 completed
-          if (message.message.role === "assistant" && message.message.meta?.asThinking !== true) {
+          // An assistant reply can arrive after the parent has started waiting for children.
+          if (currentSessionStatus !== "waiting_for_agent" &&
+              message.message.role === "assistant" && message.message.meta?.asThinking !== true) {
             currentSessionStatus = "completed";
             setLoading(commandBusy, currentSessionStatus);
           }

@@ -25,6 +25,7 @@ function createSettings(
 ): ResolvedDeepcodingSettings {
   return {
     env: {},
+    subagent: { maxDepth: 1, maxActiveSubagents: 8 },
     experimental: { reasoningSummary: "off", reasoningSummaryModel: "deepseek-flash" },
     history: { persistence: "none", maxBytes: 10485760 },
     baseURL: "https://example.invalid",
@@ -93,6 +94,8 @@ type ManagerScenario = {
   resumeExists?: boolean;
   throwFromPrompt?: Error;
   duringPrompt?: () => void;
+  child?: SessionEntry;
+  onTreeIdle?: (root: SessionEntry, onMessage: SessionManagerOptions["onAssistantMessage"]) => void;
   askPermissions?: AskPermissionRequest[];
   permissions?: ResolvedDeepcodingSettings["permissions"];
 };
@@ -126,6 +129,11 @@ function createHarness(scenario: ManagerScenario = {}) {
         },
         getActiveSessionId: () => activeId,
         getSession: (sessionId) => (entry?.id === sessionId ? entry : null),
+        listAgentTree: () => (entry ? [entry, ...(scenario.child ? [scenario.child] : [])] : []),
+        waitForAgentTreeIdle: async (sessionId) => {
+          assert.equal(sessionId, activeId);
+          if (entry) scenario.onTreeIdle?.(entry, options.onAssistantMessage);
+        },
         forkSession: (sessionId) => {
           forkedFrom = sessionId;
           activeId = "forked-session";
@@ -152,7 +160,7 @@ function createHarness(scenario: ManagerScenario = {}) {
             },
             true
           );
-          options.onProcessStdout?.(123, "process output\n");
+          options.onProcessStdout?.(123, "process output\n", activeId);
           scenario.duringPrompt?.();
           entry = createEntry(activeId, scenario.finalStatus ?? "completed", {
             assistantReply: scenario.finalReply === undefined ? "final answer" : scenario.finalReply,
@@ -230,6 +238,53 @@ test("runExecMode creates a non-interactive session without progress output", as
   assert.equal(harness.initializedMcp, undefined);
   assert.deepEqual(harness.stderr, []);
   assert.equal(harness.disposed, 1);
+});
+
+for (const json of [true, false]) {
+  test(`runExecMode waits for delegation and returns only the parent reply (json=${json})`, async () => {
+    const harness = createHarness({
+      child: createEntry("child", "completed"),
+      onTreeIdle: (root, onMessage) => {
+        root.assistantReply = "summary";
+        const message: SessionMessage = {
+          id: "summary",
+          sessionId: root.id,
+          role: "assistant",
+          content: root.assistantReply,
+          contentParams: null,
+          messageParams: null,
+          compacted: false,
+          visible: true,
+          createTime: root.createTime,
+          updateTime: root.updateTime,
+        };
+        onMessage(message, true);
+        onMessage({ ...message, sessionId: "child", content: "child answer" }, true);
+      },
+    });
+    const code = await runExecMode(
+      { prompt: "delegate", projectRoot: "/tmp/project", input: ttyInput(), json },
+      harness.dependencies
+    );
+    assert.equal(code, 0);
+    assert.equal(harness.stdout.length, 1);
+    assert.equal(json ? JSON.parse(harness.stdout[0]).content : harness.stdout[0], "summary");
+  });
+}
+
+test("runExecMode reports a child's pending approval even after its parent finishes", async () => {
+  const harness = createHarness({
+    child: createEntry("child", "ask_permission", {
+      askPermissions: [{ toolCallId: "write", name: "write", command: "write file", scopes: ["write-in-cwd"] }],
+    }),
+  });
+  const code = await runExecMode(
+    { prompt: "delegate", projectRoot: "/tmp/project", input: ttyInput() },
+    harness.dependencies
+  );
+  assert.equal(code, 1);
+  assert.deepEqual(harness.stdout, []);
+  assert.match(harness.stderr[0], /Tool: write/);
 });
 
 test("runExecMode submits piped stdin in the persisted user prompt", async () => {

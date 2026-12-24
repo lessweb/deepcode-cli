@@ -128,7 +128,11 @@ export type ExperimentalSettings = {
 
 export type ResolvedExperimentalSettings = Required<ExperimentalSettings>;
 
+export type SubagentSettings = { maxDepth: number; maxActiveSubagents: number };
+export const DEFAULT_SUBAGENT_SETTINGS: SubagentSettings = { maxDepth: 1, maxActiveSubagents: 8 };
+
 export type DeepcodingSettings = {
+  subagent?: Partial<SubagentSettings>;
   experimental?: ExperimentalSettings;
   history?: HistorySettings;
   env?: DeepcodingEnv;
@@ -159,6 +163,7 @@ export type DeepcodingSettings = {
 };
 
 export type ResolvedDeepcodingSettings = {
+  subagent: SubagentSettings;
   experimental: ResolvedExperimentalSettings;
   history: ResolvedHistorySettings;
   env: Record<string, string>;
@@ -776,6 +781,17 @@ export function resolveSettingsSources(
     }
     return selected ? selected[1]! : fallback;
   };
+  const limit = (key: keyof SubagentSettings, min: number) => {
+    const valid = (n?: number) => (n !== undefined && Number.isSafeInteger(n) && n >= min ? n : undefined);
+    return choose(
+      "subagent." + key,
+      [
+        ["project.subagent." + key, valid(projectSettings?.subagent?.[key])],
+        ["user.subagent." + key, valid(userSettings?.subagent?.[key])],
+      ],
+      DEFAULT_SUBAGENT_SETTINGS[key]
+    );
+  };
   const userEnv = normalizeEnv(userSettings?.env);
   const projectEnv = normalizeEnv(projectSettings?.env);
   const systemEnv = collectDeepcodeEnv(processEnv);
@@ -1079,6 +1095,7 @@ export function resolveSettingsSources(
 
   return {
     env,
+    subagent: { maxDepth: limit("maxDepth", 0), maxActiveSubagents: limit("maxActiveSubagents", 1) },
     experimental: { reasoningSummary, reasoningSummaryModel },
     apiKey: trimString(env.API_KEY) || undefined,
     baseURL,

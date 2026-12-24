@@ -40,6 +40,25 @@ body {
 }
 
 /* Header Container */
+#agentNavigation:not([hidden]) {
+  display: flex;
+  gap: 6px;
+  padding: 4px 12px;
+}
+#agentPicker {
+  flex: 1;
+  min-width: 0;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  border: 1px solid var(--vscode-dropdown-border, transparent);
+  padding: 4px;
+}
+#waitingAgent {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: none;
+  cursor: pointer;
+}
 .header-container {
   display: flex;
   align-items: center;

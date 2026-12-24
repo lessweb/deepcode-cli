@@ -20,6 +20,7 @@ Read only the relevant topics. Follow a second reference when it affects the ans
 | Supported models, images, VS Code integration, overview and FAQ | `README` |
 | Settings precedence, thinking and effort, PLUS routing, search, Files API, `--doctor` | `configuration` |
 | Skill discovery, loading, authoring, enablement or missing skills | `agent-skills` |
+| Delegating tasks, switching agents with `/subagents`, stopping and resuming subagents | `agents` |
 | Project instructions, lookup order and `/init` | `agents-md` |
 | `/plan`, Shift+Tab, planning restrictions and switching to implementation | `plan-mode` |
 | MCP servers, environment, tool names and startup failures | `mcp` |

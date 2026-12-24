@@ -31,7 +31,7 @@ function directory(cwd: string) {
   return path.resolve(cwd);
 }
 
-function history(cwd?: string) {
+function history(cwd?: string, mainOnly = false) {
   const projects = path.join(homedir(), ".deepcode", "projects");
   if (!fs.existsSync(projects)) return [];
   const result: { info: SessionInfo; source: string }[] = [];
@@ -44,6 +44,7 @@ function history(cwd?: string) {
       const root = data.originalPath;
       if (!root || !path.isAbsolute(root) || getProjectCode(root) !== project || (source && root !== source)) continue;
       for (const entry of data.entries) {
+        if (mainOnly && entry.subagent) continue;
         const directory = entry.workingDirectory ?? entry.worktreePath ?? root;
         if (isValidSessionId(entry.id) && (!cwd || directory === cwd))
           result.push({
@@ -159,7 +160,7 @@ export function createServer(options: AcpOptions) {
     .onRequest(api.fork, ({ params, client }) => open(client, params, "fork"))
     .onRequest(api.list, ({ params }) => {
       const cwd = params.cwd == null ? undefined : directory(params.cwd);
-      const rows = history(cwd)
+      const rows = history(cwd, true)
         .map((row) => row.info)
         .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.sessionId.localeCompare(b.sessionId));
       const start = params.cursor == null ? 0 : rows.findIndex((row) => row.sessionId === params.cursor) + 1;
@@ -187,7 +188,16 @@ export function createServer(options: AcpOptions) {
       return {};
     })
     .onRequest(api.prompt, ({ params, signal }) => get(params.sessionId).prompt(params.prompt, signal))
-    .onNotification(api.cancel, ({ params }) => sessions.get(params.sessionId)?.cancel())
+    .onNotification(api.cancel, ({ params }) => {
+      const session = sessions.get(params.sessionId);
+      if (!session) return;
+      // A directly resumed child runs in its own ACP session, including its parent's follow-up.
+      const tree = session.manager.listAgentTree(session.id);
+      if (tree[0]?.id === session.id) {
+        for (const child of tree.slice(1)) sessions.get(child.id)?.cancel(session.id);
+      }
+      session.cancel();
+    })
     .onRequest(api.setMode, ({ params }) => {
       configure(params.sessionId, "mode", params.modeId);
       return {};

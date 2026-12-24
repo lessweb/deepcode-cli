@@ -17,6 +17,9 @@
         <span id="sessionStatus" class="badge"></span><span id="usage" class="muted"></span>
       </div>
       <div class="toolbar" role="toolbar" aria-label="Trajectory controls">
+        <select id="agent" aria-label="Switch agent" hidden></select>
+        <button id="parentAgent" hidden>Parent call</button>
+        <button id="mainAgent" hidden>Main agent</button>
         <input id="search" type="search" placeholder="Search trajectory" aria-label="Search trajectory" />
         <button id="expand">Expand all</button><button id="collapse">Collapse all</button>
         <label class="time-control"><input id="actualTime" type="checkbox" /> Timestamps</label>
@@ -54,6 +57,7 @@
           </div>
         </div>
         <div id="detailMeta" class="muted"></div>
+        <button id="childAgent" hidden></button>
         <div class="tabs-heading">
           <div id="tabs" role="tablist" aria-label="Event content"></div>
           <button id="delete" class="icon-button" aria-label="Delete" data-tooltip="Delete">

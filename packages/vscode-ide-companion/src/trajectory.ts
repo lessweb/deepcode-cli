@@ -2,6 +2,7 @@ import type { LlmStreamProgress, SessionEntry, SessionMessage, SessionMessageTar
 import { collectPromptImageUrls } from "./utils.js";
 
 export interface TrajectoryRecord {
+  agent?: AgentSummary;
   id: string;
   source: SessionMessageTarget;
   editable: boolean;
@@ -20,11 +21,31 @@ export interface TrajectoryRecord {
 }
 
 export interface TrajectorySnapshot {
+  agents?: AgentSummary[];
+  readOnly?: boolean;
   sessionId: string | null;
   title: string;
   status: string | null;
   usage: SessionEntry["usage"];
   records: TrajectoryRecord[];
+}
+
+export type AgentSummary = {
+  id: string;
+  name: string;
+  description: string;
+  status: SessionEntry["status"];
+  parentId?: string;
+};
+
+export function summarizeAgents(tree: SessionEntry[]): AgentSummary[] {
+  return tree.map(({ id, status, subagent, summary }) => ({
+    id,
+    name: subagent?.name || "Main agent",
+    description: subagent?.description || summary || "",
+    status,
+    parentId: subagent?.parentSessionId,
+  }));
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -58,14 +79,27 @@ function resultStatus(content: string): string {
 }
 
 /** Project durable messages without applying the chat view's visibility filter. */
-export function buildTrajectory(session: SessionEntry | null, messages: SessionMessage[]): TrajectorySnapshot {
+export function buildTrajectory(
+  session: SessionEntry | null,
+  messages: SessionMessage[],
+  tree: SessionEntry[] = [],
+  chatSessionId = session?.id
+): TrajectorySnapshot {
+  const agents = summarizeAgents(tree);
+  const children = new Map<string, AgentSummary>();
+  tree.forEach(({ subagent }, index) => {
+    if (subagent && subagent.parentSessionId === session?.id) children.set(subagent.toolCallId, agents[index]);
+  });
+  const readOnly = session?.id !== chatSessionId;
   const records: TrajectoryRecord[] = [];
   const calls = new Map<string, TrajectoryRecord>();
   let turnId = "context";
   for (const message of messages) {
     const params = object(message.messageParams);
     const meta = message.meta;
-    const context = meta?.isSummary || meta?.isToolFollowUp || meta?.skill || meta?.skillCatalog || meta?.isModelChange;
+    const result = meta?.subagentResult;
+    const context =
+      result || meta?.isSummary || meta?.isToolFollowUp || meta?.skill || meta?.skillCatalog || meta?.isModelChange;
     if (message.role === "user" && !context && !meta?.isAnswers && message.visible !== false) turnId = message.id;
     const kind = meta?.isSummary
       ? "compacted"
@@ -76,7 +110,7 @@ export function buildTrajectory(session: SessionEntry | null, messages: SessionM
     const record: TrajectoryRecord = {
       id: message.id,
       source: { messageId: message.id },
-      editable: message.role !== "user",
+      editable: !readOnly && message.role !== "user",
       turnId,
       kind,
       label: kind === "compacted" ? "Context compacted" : kind[0].toUpperCase() + kind.slice(1),
@@ -87,18 +121,25 @@ export function buildTrajectory(session: SessionEntry | null, messages: SessionM
       images,
       raw: json({ ...message, html: undefined, checkpointHash: undefined }),
     };
+    if (result) {
+      const child = children.get(result.toolCallId);
+      record.label = `Result from ${result.name}`;
+      if (child?.id === result.sessionId) record.agent = child;
+    }
     if (message.role === "tool") {
-      const call = calls.get(string(params.tool_call_id));
+      const callId = string(params.tool_call_id) || meta?.subagent?.toolCallId;
+      const call = callId ? calls.get(callId) : undefined;
       if (call) {
         call.result = record.content;
         call.status = resultStatus(record.content);
         call.compacted ||= record.compacted;
         call.raw = json({ call: JSON.parse(call.raw), result: JSON.parse(record.raw) });
-        calls.delete(string(params.tool_call_id));
+        if (callId) calls.delete(callId);
         continue;
       }
       const fn = object(meta?.function);
-      record.label = string(fn.name) || "Tool";
+      record.label = string(fn.name) || (meta?.subagent ? "subagent" : "Tool");
+      if (record.label === "subagent" && callId) record.agent = children.get(callId);
       record.parameters = json(fn.arguments);
       record.result = record.content;
       record.content = "";
@@ -113,7 +154,8 @@ export function buildTrajectory(session: SessionEntry | null, messages: SessionM
       const tool: TrajectoryRecord = {
         id: `${message.id}:tool:${callId || index}`,
         source: { messageId: message.id, toolCallIndex: index },
-        editable: true,
+        editable: !readOnly,
+        agent: fn.name === "subagent" ? children.get(callId) : undefined,
         turnId,
         kind: "tool",
         label: string(fn.name) || "Tool",
@@ -131,6 +173,8 @@ export function buildTrajectory(session: SessionEntry | null, messages: SessionM
     }
   }
   return {
+    ...(agents.length > 1 ? { agents } : {}),
+    ...(readOnly ? { readOnly } : {}),
     sessionId: session?.id ?? null,
     title: session?.summary || "Trajectory",
     status: session?.status ?? null,
@@ -152,7 +196,7 @@ export interface TrajectoryPanel {
 
 interface TrajectoryControllerDeps {
   createPanel: () => TrajectoryPanel;
-  readSnapshot: () => TrajectorySnapshot;
+  readSnapshot: (selectedId?: string) => TrajectorySnapshot;
   activeSessionId: () => string | null;
   send: (panel: TrajectoryPanel, snapshot: TrajectorySnapshot, progress: LlmStreamProgress | null) => void;
 }
@@ -163,6 +207,8 @@ export class TrajectoryController {
   private ready = false;
   private dirty = true;
   private snapshot?: TrajectorySnapshot;
+  private chatId?: string | null;
+  private selectedId?: string;
   private timer?: ReturnType<typeof setTimeout>;
   private progress = new Map<string, LlmStreamProgress>();
 
@@ -183,6 +229,7 @@ export class TrajectoryController {
       this.panel = undefined;
       this.ready = false;
       this.snapshot = undefined;
+      this.selectedId = undefined;
       clearTimeout(this.timer);
       this.timer = undefined;
     });
@@ -190,8 +237,12 @@ export class TrajectoryController {
       if (this.panel === panel && panel.visible) this.invalidate();
     });
     panel.webview.onDidReceiveMessage((message) => {
-      if (this.panel !== panel || object(message).type !== "trajectoryReady") return;
-      this.ready = true;
+      if (this.panel !== panel) return;
+      const msg = object(message);
+      if (msg.type === "trajectoryReady") this.ready = true;
+      else if (msg.type === "trajectorySelect" && this.snapshot?.agents?.some((agent) => agent.id === msg.sessionId)) {
+        this.selectedId = string(msg.sessionId);
+      } else return;
       this.invalidate();
     });
   }
@@ -217,8 +268,15 @@ export class TrajectoryController {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (!this.panel?.visible || !this.ready) return;
-      if (this.dirty || this.snapshot?.sessionId !== this.deps.activeSessionId()) {
-        this.snapshot = this.deps.readSnapshot();
+      const chatId = this.deps.activeSessionId();
+      if (this.chatId !== chatId) {
+        this.selectedId = undefined;
+        this.chatId = chatId;
+        this.dirty = true;
+      }
+      if (this.dirty) {
+        this.snapshot = this.deps.readSnapshot(this.selectedId);
+        this.selectedId = this.snapshot.sessionId ?? undefined;
         this.dirty = false;
       }
       if (this.snapshot) {

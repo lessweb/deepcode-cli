@@ -74,6 +74,77 @@ async function harness(
   };
 }
 
+for (const [key, input] of [
+  ["Esc", "\x1b"],
+  ["Ctrl+C", "\x03"],
+]) {
+  test(key + " interrupts a waiting main agent and all running children", { timeout: 15000 }, async (t) => {
+    const workers = new Set<AbortSignal>();
+    const started = deferred();
+    const resumed = deferred();
+    const finish = deferred();
+    let mainRequests = 0;
+    const h = await harness(t, async (messages, signal) => {
+      if (messages.some((message) => message.role === "user" && message.content === "delegate")) {
+        mainRequests++;
+        if (messages.some((message) => message.meta?.subagentResult))
+          return { choices: [{ message: { content: "Resumed summary" } }] };
+        if (mainRequests > 1) return { choices: [{ message: { content: "Waiting" } }] };
+        const tool_calls = ["first", "second"].map((name) => ({
+          id: name,
+          type: "function",
+          function: { name: "subagent", arguments: JSON.stringify({ name, description: name, prompt: name }) },
+        }));
+        return { choices: [{ message: { content: "", tool_calls } }] };
+      }
+      if (messages.at(-1)?.content === "continue now") {
+        resumed.resolve();
+        await finish.promise;
+        return { choices: [{ message: { content: "New answer" } }] };
+      }
+      workers.add(signal);
+      if (workers.size === 2) started.resolve();
+      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      signal.throwIfAborted();
+    });
+    await h.submit("delegate");
+    const id = h.manager.getActiveSessionId()!;
+    await h.manager.waitForSessionIdle(id);
+    await started.promise;
+    await h.waitForFrame(/status: waiting_for_agent/);
+    assert.equal(h.manager.isSessionRunning(id), false);
+    if (key === "Ctrl+C") await h.send("unsent draft");
+    await h.send(input);
+    assert.ok([...workers].every((signal) => signal.aborted));
+    await h.manager.waitForAgentTreeIdle(id);
+    await h.waitForFrame(/status: interrupted/);
+    assert.deepEqual(
+      h.manager.listAgentTree(id).map((entry) => entry.status),
+      ["interrupted", "interrupted", "interrupted"]
+    );
+    assert.equal(mainRequests, 2, "child cancellation must not restart the main agent");
+    if (key === "Ctrl+C") assert.match(h.frame(), /unsent draft/);
+    else {
+      await h.submit("/subagents");
+      await h.send("\x1b[B");
+      await h.send("\r");
+      await h.waitForFrame(/🤖 first/);
+      await h.submit("continue now");
+      await resumed.promise;
+      await h.submit("/subagents");
+      await h.send("\x1b[A");
+      await h.send("\r");
+      await h.waitForFrame(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] status: waiting_for_agent/);
+      assert.equal(h.manager.getActiveSessionId(), id);
+      finish.resolve();
+      await h.manager.waitForAgentTreeIdle(id);
+      await h.waitForFrame(/status: completed/);
+      assert.equal(h.manager.getSession(id)?.assistantReply, "Resumed summary");
+      assert.equal(mainRequests, 3);
+    }
+  });
+}
+
 for (const next of ["Use the default settings.", "/continue"]) {
   test(`Esc cancels a real AskUserQuestion session and permits ${next}`, { timeout: 10000 }, async (t) => {
     const requests: SessionMessage[][] = [];

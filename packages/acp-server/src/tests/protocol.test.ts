@@ -138,6 +138,8 @@ test("native form supports multi-select and custom answers, legacy clients can a
     assert.deepEqual(answer, { isAnswers: true, text: "Colors?\nRed, Blue, Green" });
     const fallback = await new Interactions(ctx, "s", false, signal).questions(calls);
     assert.match(String(fallback), /Colors\?[\s\S]*Red/);
+    const childQuestion = await new Interactions(ctx, "s", false, signal).questions(calls, "reviewer");
+    assert.equal(childQuestion, `reviewer — ${fallback}`);
   });
 });
 test("maps MCP headers, prompt resources, images, and DeepCode task markers", () => {

@@ -1,5 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Worktrees, containsDirectory, type WorktreeEntry } from "./worktrees";
+import {
+  agentSubtree,
+  normalizeSubagent,
+  reconcileAgentWaits,
+  type SubagentInfo,
+  type SubagentLink,
+  type SubagentTask,
+} from "./subagent";
 import { SessionRuntime, type PromptContent, type QueuedMessage, type QueuePausedReason } from "./prompt-queue";
 import { appendHistoryEntry, type ResolvedHistorySettings } from "./common/message-history";
 import * as fs from "fs";
@@ -45,6 +53,8 @@ import {
 } from "./tools/executor";
 import { McpManager } from "./mcp/mcp-manager";
 import {
+  DEFAULT_SUBAGENT_SETTINGS,
+  type SubagentSettings,
   DEFAULT_FILE_EXPIRES_AFTER_SECONDS,
   DEFAULT_FILE_QUOTA_CLEANUP_BATCH,
   DEFAULT_FILE_REFRESH_MARGIN_SECONDS,
@@ -279,6 +289,7 @@ export type SessionStatus =
   | "failed"
   | "pending"
   | "processing"
+  | "waiting_for_agent"
   | "waiting_for_user"
   | "completed"
   | "interrupted"
@@ -314,6 +325,7 @@ export type BashTimeoutAdjustment = {
 };
 
 export type SessionEntry = {
+  subagent?: SubagentInfo;
   worktreePath?: string;
   workingDirectory?: string;
   id: string;
@@ -359,6 +371,8 @@ export type SessionHistoryCursor = {
 const SESSION_HISTORY_PAGE_BYTES = 5 * 1024 * 1024;
 
 export type MessageMeta = {
+  subagent?: SubagentLink;
+  subagentResult?: SubagentLink;
   function?: unknown;
   paramsMd?: string;
   resultMd?: string;
@@ -443,19 +457,23 @@ export type SessionManagerOptions = {
     enabledSkills?: Record<string, boolean>;
     history?: ResolvedHistorySettings;
     experimental?: ResolvedExperimentalSettings;
+    subagent?: Partial<SubagentSettings>;
   };
   renderMarkdown: (text: string) => string;
   onAssistantMessage: (message: SessionMessage, shouldConnect: boolean) => void;
   onUserMessage?: (message: SessionMessage) => void;
   onSessionEntryUpdated?: (entry: SessionEntry) => void;
-  onToolStart?: (toolCallId: string) => void;
-  onAssistantDelta?: (part: "content" | "reasoning", text: string) => void;
+  onToolStart?: (toolCallId: string, sessionId: string) => void;
+  onAssistantDelta?: (part: "content" | "reasoning", text: string, sessionId: string) => void;
   onLlmStreamProgress?: (progress: LlmStreamProgress) => void;
   onLlmRetry?: (event: LlmRetryEvent) => void;
   onMcpStatusChanged?: () => void;
-  onProcessStdout?: (pid: number, chunk: string) => void;
+  onProcessStdout?: (pid: number, chunk: string, sessionId: string) => void;
   loadSharp?: SharpLoader;
-  writeFile?: ToolExecutionHooks["writeFile"];
+  writeFile?: (
+    request: Parameters<NonNullable<ToolExecutionHooks["writeFile"]>>[0],
+    sessionId: string
+  ) => Promise<void | "local">;
   nonInteractive?: boolean;
 };
 
@@ -491,6 +509,7 @@ export class SessionManager {
   private workingDirectory: string;
   // Concurrent turns must retain their original directory when the picker changes focus.
   private readonly executionRoot = new AsyncLocalStorage<string>();
+  private readonly delegatedClient = new AsyncLocalStorage<ReturnType<CreateOpenAIClient> | undefined>();
   private readonly services = new Map<string, DirectoryServices>();
   private readonly bindings = new Map<string, string>();
   private readonly removing = new Set<string>();
@@ -533,7 +552,7 @@ export class SessionManager {
   private readonly onLlmStreamProgress?: (progress: LlmStreamProgress) => void;
   private readonly onLlmRetry?: (event: LlmRetryEvent) => void;
   private readonly onMcpStatusChanged?: () => void;
-  private readonly onProcessStdout?: (pid: number, chunk: string) => void;
+  private readonly onProcessStdout?: (pid: number, chunk: string, sessionId: string) => void;
   private readonly nonInteractive: boolean;
   private activeSessionId: string | null = null;
   private readonly runtimes = new Map<string, SessionRuntime>();
@@ -543,7 +562,7 @@ export class SessionManager {
   private readonly processTimeoutControls = new Map<string, ProcessTimeoutControl>();
   private readonly liveProcessKeys = new Set<string>();
   private readonly loadSharp?: SharpLoader;
-  private readonly writeFile?: ToolExecutionHooks["writeFile"];
+  private readonly writeFile?: SessionManagerOptions["writeFile"];
   private readonly messageConverter: OpenAIMessageConverter;
   private readonly deepSeekFiles = new DeepSeekFileStore();
 
@@ -556,7 +575,7 @@ export class SessionManager {
       root === options.projectRoot
         ? options.createOpenAIClient
         : (options.createOpenAIClientForRoot?.(root) ?? options.createOpenAIClient);
-    this.createOpenAIClient = () => this.directoryServices().client();
+    this.createOpenAIClient = () => this.delegatedClient.getStore() ?? this.directoryServices().client();
     this.createOpenAIClient.prepare = async (signal) => {
       await this.directoryServices().client.prepare?.(signal);
     };
@@ -1037,14 +1056,14 @@ export class SessionManager {
           const contentDelta = delta.content;
           if (typeof contentDelta === "string") {
             content += contentDelta;
-            if (contentDelta) emitDelta?.("content", contentDelta);
+            if (contentDelta && sessionId) emitDelta?.("content", contentDelta, sessionId);
             trackText(contentDelta, "content");
           }
 
           const reasoningDelta = delta.reasoning_content ?? delta.reasoning;
           if (typeof reasoningDelta === "string") {
             reasoningContent += reasoningDelta;
-            if (reasoningDelta) emitDelta?.("reasoning", reasoningDelta);
+            if (reasoningDelta && sessionId) emitDelta?.("reasoning", reasoningDelta, sessionId);
             trackText(reasoningDelta, "reasoning");
           }
 
@@ -1683,7 +1702,10 @@ ${agentInstructions}
       void this.initializeDirectory(this.workingDirectory)?.catch(() => {
         // An explicit initialization or the next turn reports connection errors.
       });
-    if (sessionId && !this.isWorktreeMissing(sessionId)) this.ensureSessionRunning(sessionId);
+    if (sessionId && !this.isWorktreeMissing(sessionId)) {
+      this.restoreAgentTree(sessionId);
+      this.ensureSessionRunning(sessionId);
+    }
     this.notifyRuntimeChanged();
   }
 
@@ -1713,7 +1735,7 @@ ${agentInstructions}
   }
 
   getQueuePausedReason(sessionId: string): QueuePausedReason | undefined {
-    if (sessionId !== this.activeSessionId) return "session_inactive";
+    if (sessionId !== this.activeSessionId && !this.runtimes.get(sessionId)?.background) return "session_inactive";
     const pause = this.runtimes.get(sessionId)?.pausedReason;
     if (pause) return pause;
     const status = this.getSession(sessionId)?.status;
@@ -1773,9 +1795,14 @@ ${agentInstructions}
       this.disposed ||
       this.isSessionRunning(sessionId) ||
       this.getQueuePausedReason(sessionId) ||
-      !this.runtimes.get(sessionId)?.queue.executable().length
+      (!this.runtimes.get(sessionId)?.queue.executable().length &&
+        (!this.runtimes.get(sessionId)?.results.size || this.hasTrailingPendingToolCalls(sessionId)))
     )
       return;
+    this.startBackgroundSession(sessionId);
+  }
+
+  private startBackgroundSession(sessionId: string) {
     void this.activateSession(sessionId).catch((error: unknown) => {
       if (!this.isAbortLikeError(error))
         this.onAssistantMessage(
@@ -1844,6 +1871,10 @@ ${agentInstructions}
         skills.filter((skill) => names.includes(skill.name)).map(({ name, description }) => ({ name, description }))
       )
     );
+    if (this.getRuntime(sessionId).initialDelegation === content) {
+      this.onUserMessage?.(message);
+      return true;
+    }
     this.reportNewPrompt();
     this.maybeGenerateSessionTitle(sessionId, prompt);
     await this.persistUserHistory(message);
@@ -1906,7 +1937,7 @@ ${agentInstructions}
     this.bindings.set(sessionId, this.workingDirectory);
     this.activeSessionId = sessionId;
     const runtime = this.getRuntime(sessionId);
-    runtime.initialize = (signal) => {
+    runtime.initialize = async (signal) => {
       if (requestedSessionId !== undefined) assertSessionIdAvailable(sessionId);
       return this.initializeSession(sessionId, userPrompt, signal);
     };
@@ -1924,11 +1955,12 @@ ${agentInstructions}
     return checkout === root ? { worktreePath: root } : { worktreePath: checkout, workingDirectory: root };
   }
 
-  private async initializeSession(
+  private initializeSession(
     sessionId: string,
     userPrompt: UserPromptContent,
-    signal: AbortSignal
-  ): Promise<void> {
+    signal: AbortSignal,
+    subagent?: SubagentInfo
+  ): void {
     signal.throwIfAborted();
     const originalSummary = userPrompt.text ? userPrompt.text.slice(0, 100) : "[Image Prompt]";
     this.ensureFileHistorySession(sessionId);
@@ -1937,7 +1969,8 @@ ${agentInstructions}
       id: sessionId,
       ...this.directoryBinding(),
       usingPlus: this.createOpenAIClient().usingPlus === true,
-      summary: originalSummary,
+      subagent,
+      summary: subagent?.description ?? originalSummary,
       assistantReply: null,
       assistantThinking: null,
       assistantRefusal: null,
@@ -1951,11 +1984,11 @@ ${agentInstructions}
       updateTime: now,
       processes: null,
       planMode: false,
-      autoTitlePending: true,
+      autoTitlePending: !subagent,
     };
     this.insertSession(entry);
 
-    const promptToolOptions = this.getPromptToolOptions();
+    const promptToolOptions = this.getPromptToolOptions(sessionId);
     const systemPrompt = getSystemPrompt(this.projectRoot, promptToolOptions);
     const systemMessage = this.buildSystemMessage(sessionId, systemPrompt);
     this.appendSessionMessage(sessionId, systemMessage);
@@ -1990,8 +2023,11 @@ ${agentInstructions}
     this.workingDirectory = directory;
     this.bindings.set(sessionId, this.workingDirectory);
     this.activeSessionId = sessionId;
+    if (!this.runtimes.has(sessionId)) this.restoreAgentTree(sessionId);
     if (!hasUserPermissionReplies(userPrompt) && !userPrompt.isAnswers && !this.isContinuePrompt(userPrompt)) {
-      const abort = () => this.interruptSession(sessionId);
+      const abort = () => {
+        if (this.runtimes.get(sessionId)?.pausedReason !== "interrupted") this.interruptSession(sessionId);
+      };
       controller?.signal.addEventListener("abort", abort, { once: true });
       try {
         if (this.getSession(sessionId)?.status === "waiting_for_user") this.resumeSession(sessionId);
@@ -2065,7 +2101,18 @@ ${agentInstructions}
     const root = this.getWorkingDirectory(sessionId);
     this.assertAvailable(root);
     this.bindings.set(sessionId, root);
-    return this.executionRoot.run(root, () => this.runTurn(sessionId, controller, permissionPrompt));
+    const runtime = this.getRuntime(sessionId);
+    return this.executionRoot.run(root, () =>
+      this.delegatedClient.run(runtime.client, async () => {
+        try {
+          await this.runTurn(sessionId, controller, permissionPrompt);
+        } finally {
+          if (runtime.background && !this.isSessionRunning(sessionId)) {
+            this.settleSubagent(sessionId);
+          }
+        }
+      })
+    );
   }
 
   private runTurn(sessionId: string, controller?: AbortController, permissionPrompt?: UserPromptContent) {
@@ -2073,6 +2120,9 @@ ${agentInstructions}
     const needsInput = !permissionPrompt && Boolean(runtime.initialize || runtime.queue.executable().length);
     return runtime.run(async (controller) => {
       try {
+        controller.signal.throwIfAborted();
+        const child = runtime.initialize ? undefined : this.getSession(sessionId)?.subagent;
+        if (child) this.beginSubagentRun(sessionId);
         if (needsInput) {
           runtime.preparingPrompt = runtime.queue.executable()[0];
           this.notifyRuntimeChanged();
@@ -2082,12 +2132,20 @@ ${agentInstructions}
         controller.signal.throwIfAborted();
         await runtime.initialize?.(controller.signal);
         runtime.initialize = undefined;
-        this.updateSessionEntry(sessionId, (entry) => ({
-          ...entry,
-          status: "pending",
-          failReason: null,
-          askPermissions: undefined,
-        }));
+        if (!child)
+          this.updateSessionEntry(sessionId, (entry) => ({
+            ...entry,
+            status: "pending",
+            failReason: null,
+            askPermissions: undefined,
+          }));
+        if (runtime.initialDelegation) {
+          try {
+            await this.appendUserPrompt(sessionId, runtime.initialDelegation, controller.signal);
+          } finally {
+            runtime.initialDelegation = undefined;
+          }
+        }
         if (permissionPrompt) {
           this.applyPermissionGrants(sessionId, permissionPrompt);
           this.setPromptPlanMode(sessionId, permissionPrompt);
@@ -2098,7 +2156,19 @@ ${agentInstructions}
           if (permissionPrompt && !this.isContinuePrompt(permissionPrompt))
             await this.appendUserPrompt(sessionId, permissionPrompt, controller.signal);
           const consumed = await this.consumeQueuedMessages(sessionId, controller.signal);
-          if (needsInput && !consumed) return;
+          if (needsInput && !consumed) {
+            if (runtime.background && this.getSession(sessionId)?.status === "pending")
+              this.updateSessionEntry(sessionId, (entry) => {
+                // Withdrawing a draft during preparation must not re-send the old reply.
+                if (entry.subagent && child && child.delivery !== "pending") {
+                  entry.subagent.runId = child.runId;
+                  entry.subagent.delivery = entry.subagent.pendingResults?.length ? "ready" : undefined;
+                  entry.subagent.ownerPid = undefined;
+                }
+                return { ...entry, status: "completed" };
+              });
+            return;
+          }
         }
         if (this.getQueuePausedReason(sessionId)) return;
         await this.runSessionIterations(sessionId, controller, permissionPrompt);
@@ -2235,12 +2305,16 @@ ${agentInstructions}
 
         if (this.getQueuePausedReason(sessionId)) return;
         this.flushDeferredSystemMessages(sessionId);
-        const consumed = await this.consumeQueuedMessages(sessionId, sessionController.signal);
+        const consumed =
+          this.consumeSubagentResults(sessionId) +
+          (await this.consumeQueuedMessages(sessionId, sessionController.signal));
         // A queued prompt can be edited or removed while preparation is awaiting I/O.
         // A finished reply needs actual new input before requesting another completion.
         if (iteration > 0 && !toolCalls && consumed === 0) return;
         this.throwIfAborted(sessionController.signal);
         if (this.getQueuePausedReason(sessionId)) return;
+        if (session.status === "waiting_for_agent")
+          this.updateSessionEntry(sessionId, (entry) => ({ ...entry, status: "processing" }));
         const model = this.createOpenAIClient().model;
         const response = await this.requestSessionCompletion(sessionId, sessionController.signal, iteration);
 
@@ -2248,7 +2322,7 @@ ${agentInstructions}
         const rawContent = message?.content;
         const content = typeof rawContent === "string" ? rawContent : "";
         const rawToolCalls = (message as { tool_calls?: unknown[] } | undefined)?.tool_calls ?? null;
-        toolCalls = this.normalizeLlmToolCalls(rawToolCalls);
+        toolCalls = this.normalizeLlmToolCalls(rawToolCalls, sessionId);
         const rawThinking = (message as { reasoning_content?: unknown } | undefined)?.reasoning_content;
         const thinking = typeof rawThinking === "string" ? rawThinking : null;
         const refusal = (message as { refusal?: string } | undefined)?.refusal ?? null;
@@ -2319,7 +2393,13 @@ ${agentInstructions}
           usage: accumulateUsage(entry.usage, responseUsage),
           usagePerModel: accumulateUsagePerModel(entry.usagePerModel, model, responseUsage),
           activeTokens: getTotalTokens(responseUsage),
-          status: refusal ? "failed" : waitingForUser ? "waiting_for_user" : toolCalls ? "processing" : "completed",
+          status: refusal
+            ? "failed"
+            : waitingForUser
+              ? "waiting_for_user"
+              : toolCalls || this.getRuntime(sessionId).results.size
+                ? "processing"
+                : "completed",
           failReason: refusal ? refusal : entry.failReason,
           askPermissions: undefined,
           updateTime: new Date().toISOString(),
@@ -2333,7 +2413,11 @@ ${agentInstructions}
           return;
         }
 
-        if (!toolCalls && !this.getRuntime(sessionId).queue.executable().length) {
+        if (
+          !toolCalls &&
+          !this.getRuntime(sessionId).queue.executable().length &&
+          !this.getRuntime(sessionId).results.size
+        ) {
           return;
         }
       }
@@ -2403,7 +2487,7 @@ ${agentInstructions}
   }
 
   private measureRequest(sessionId: string, messages: ChatCompletionMessageParam[], model: string) {
-    const tools = getTools(this.getPromptToolOptions(), this.mcpToolDefinitions);
+    const tools = getTools(this.getPromptToolOptions(sessionId), this.mcpToolDefinitions);
     const client = this.createOpenAIClient();
     const route = JSON.stringify([model, client.baseURL, client.thinkingEnabled, client.reasoningEffort, tools]);
     const hashes = messages.map((message) => crypto.createHash("sha256").update(JSON.stringify(message)).digest("hex"));
@@ -2447,7 +2531,7 @@ ${agentInstructions}
           model,
           ...(temperature !== undefined ? { temperature } : {}),
           messages: [...prepared.messages, ...suffix],
-          tools: getTools(this.getPromptToolOptions(), this.mcpToolDefinitions),
+          tools: getTools(this.getPromptToolOptions(sessionId), this.mcpToolDefinitions),
           ...buildThinkingRequestOptions(thinkingEnabled, baseURL, reasoningEffort),
           ...requestExtra,
         },
@@ -2627,7 +2711,7 @@ ${agentInstructions}
           ];
           const cost = estimateRequestTokens(
             summaryMessages,
-            getTools(this.getPromptToolOptions(), this.mcpToolDefinitions)
+            getTools(this.getPromptToolOptions(sessionId), this.mcpToolDefinitions)
           );
           if (cost <= budget.input && estimateRequestBytes(summaryMessages) <= budget.byteThreshold) {
             selected = prefix;
@@ -2726,7 +2810,7 @@ ${agentInstructions}
         const next = await this.prepareContext(replacement, model, thinkingEnabled);
         const tokens = estimateRequestTokens(
           next.messages,
-          getTools(this.getPromptToolOptions(), this.mcpToolDefinitions)
+          getTools(this.getPromptToolOptions(sessionId), this.mcpToolDefinitions)
         );
         const previousBytes = estimateRequestBytes(context.messages);
         const reduced =
@@ -2795,25 +2879,25 @@ ${agentInstructions}
     return changed;
   }
 
-  private getPromptToolOptions(): {
+  private getPromptToolOptions(sessionId: string): {
+    subagentEnabled: boolean;
     model: string;
     multimodal?: MultimodalMode;
     webSearchEnabled: boolean;
     nonInteractive: boolean;
   } {
+    const settings = this.getResolvedSettings();
+    const { maxDepth } = this.subagentSettings(settings);
     return {
-      model: this.getResolvedSettings().model,
-      multimodal: this.getResolvedSettings().multimodal,
+      model: this.delegatedClient.getStore()?.model ?? settings.model,
+      multimodal: settings.multimodal,
       webSearchEnabled: true,
       nonInteractive: this.nonInteractive,
+      subagentEnabled: (this.getSession(sessionId)?.subagent?.depth ?? 0) < maxDepth,
     };
   }
 
   private prepareSessionMessagesForRequest(messages: SessionMessage[]): SessionMessage[] {
-    if (!this.nonInteractive) {
-      return messages;
-    }
-
     const systemPromptIndex = messages.findIndex(
       (message) => message.role === "system" && message.content?.includes("# Available Tools")
     );
@@ -2821,10 +2905,15 @@ ${agentInstructions}
       return messages;
     }
 
+    // Restored sessions and forks can have a different delegation limit or depth.
+    const system = messages[systemPromptIndex];
+    const options = this.getPromptToolOptions(system.sessionId);
+    const hasSubagentDocs = /^## Subagent$/m.test(system.content ?? "");
+    if (!this.nonInteractive && hasSubagentDocs === options.subagentEnabled) return messages;
     const prepared = messages.slice();
     prepared[systemPromptIndex] = {
-      ...prepared[systemPromptIndex],
-      content: getSystemPrompt(this.projectRoot, this.getPromptToolOptions()),
+      ...system,
+      content: getSystemPrompt(this.projectRoot, options),
     };
     return prepared;
   }
@@ -2897,9 +2986,52 @@ ${agentInstructions}
   }
 
   interruptSession(sessionId: string): void {
-    this.getRuntime(sessionId).interrupt();
-    const session = this.getSession(sessionId);
-    const processIds = this.getProcessIds(session?.processes ?? null);
+    const subtree = agentSubtree(this.listSessions(), sessionId);
+    const stopped = new Map<string, SessionEntry["processes"]>([[sessionId, null]]);
+    for (const entry of subtree) {
+      if (
+        entry.id === sessionId ||
+        this.isSessionRunning(entry.id) ||
+        entry.subagent?.delivery === "pending" ||
+        entry.status === "waiting_for_agent" ||
+        entry.status === "ask_permission" ||
+        entry.status === "waiting_for_user"
+      )
+        stopped.set(entry.id, entry.processes);
+    }
+    for (const id of stopped.keys()) {
+      const runtime = this.getRuntime(id);
+      runtime.results.clear();
+      runtime.client = undefined;
+      runtime.initialDelegation = undefined;
+      runtime.interrupt();
+    }
+    // Stop internal deliveries in the same transaction as the tree. Only the
+    // selected agent may report an interruption to a parent outside this tree.
+    const now = new Date().toISOString();
+    this.changeIndex((index, changed) => {
+      for (const entry of agentSubtree(index.entries, sessionId)) {
+        if (entry.id !== sessionId && entry.subagent?.delivery) {
+          entry.subagent.delivery = undefined;
+          entry.subagent.pendingResults = undefined;
+          entry.subagent.ownerPid = undefined;
+          changed.add(entry);
+        }
+        if (!stopped.has(entry.id)) continue;
+        entry.status = "interrupted";
+        entry.failReason = "interrupted";
+        entry.processes = null;
+        entry.updateTime = now;
+        changed.add(entry);
+      }
+      return changed.size || null;
+    });
+    for (const [id, processes] of stopped) this.stopSessionProcesses(id, processes);
+    this.settleSubagent(sessionId);
+  }
+
+  private stopSessionProcesses(sessionId: string, processes: SessionEntry["processes"]): void {
+    const processIds = this.getProcessIds(processes);
     const killedPids: number[] = [];
     const failedPids: number[] = [];
     for (const pid of processIds) {
@@ -2912,15 +3044,6 @@ ${agentInstructions}
       }
       failedPids.push(pid);
     }
-
-    const now = new Date().toISOString();
-    this.updateSessionEntry(sessionId, (entry) => ({
-      ...entry,
-      status: "interrupted",
-      failReason: "interrupted",
-      processes: null,
-      updateTime: now,
-    }));
 
     const contentParts = ["Interrupted."];
     if (killedPids.length > 0) {
@@ -2950,6 +3073,7 @@ ${agentInstructions}
       failReason: reason ?? "Permission denied by user",
       updateTime: now,
     }));
+    this.settleSubagent(sessionId);
   }
 
   adjustActiveBashTimeout(deltaMs: number, processId?: string): BashTimeoutAdjustment | null {
@@ -2984,14 +3108,264 @@ ${agentInstructions}
     return this.buildBashTimeoutAdjustment(selectedPid, next);
   }
 
+  listMainSessions(): SessionEntry[] {
+    return this.listSessions().filter((entry) => !entry.subagent);
+  }
+
+  getRootSessionId(sessionId: string): string {
+    return this.getSession(sessionId)?.subagent?.rootSessionId ?? sessionId;
+  }
+
+  listAgentTree(sessionId: string): SessionEntry[] {
+    const entries = this.listSessions();
+    const root = entries.find((entry) => entry.id === sessionId)?.subagent?.rootSessionId ?? sessionId;
+    return agentSubtree(entries, root);
+  }
+
+  private subagentSettings(settings = this.getResolvedSettings()): SubagentSettings {
+    return { ...DEFAULT_SUBAGENT_SETTINGS, ...settings.subagent };
+  }
+
+  spawnSubagent(parentSessionId: string, toolCallId: string, task: SubagentTask): SubagentLink {
+    const parent = this.getSession(parentSessionId);
+    const controller = this.runtimes.get(parentSessionId)?.controller;
+    if (!parent || !controller || this.disposed) throw new Error("Parent session is unavailable.");
+    controller.signal.throwIfAborted();
+    const { maxDepth, maxActiveSubagents } = this.subagentSettings();
+    const depth = (parent.subagent?.depth ?? 0) + 1;
+    const rootSessionId = parent.subagent?.rootSessionId ?? parentSessionId;
+    const tree = this.listAgentTree(parentSessionId);
+    const previous = tree.find(
+      (entry) => entry.subagent?.parentSessionId === parentSessionId && entry.subagent.toolCallId === toolCallId
+    );
+    if (previous?.subagent)
+      return { sessionId: previous.id, name: previous.subagent.name, toolCallId, runId: previous.subagent.runId };
+    if (depth > maxDepth) throw new Error("Subagent depth limit reached.");
+    if (
+      tree.filter(
+        (entry) => entry.subagent && (entry.subagent.delivery === "pending" || this.isSessionRunning(entry.id))
+      ).length >= maxActiveSubagents
+    )
+      throw new Error("Active subagent limit reached.");
+    const prefix = parent.subagent ? parent.subagent.name + "/" : "";
+    const names = new Set(tree.map((entry) => entry.subagent?.name));
+    let n = 1;
+    while (names.has(prefix + "agent-" + n)) n++;
+    const name = prefix + (task.name ?? "agent-" + n);
+    if (names.has(name)) throw new Error("Duplicate subagent name: " + name);
+    const sessionId = crypto.randomUUID();
+    const prompt = { text: task.prompt, planMode: parent.planMode };
+    const subagent: SubagentInfo = {
+      parentSessionId,
+      rootSessionId,
+      toolCallId,
+      name,
+      depth,
+      description: task.description,
+      runId: crypto.randomUUID(),
+      delivery: "pending",
+      ownerPid: process.pid,
+    };
+    // Admit and persist before yielding to the first asynchronous model request.
+    try {
+      this.initializeSession(sessionId, prompt, controller.signal, subagent);
+    } catch (error) {
+      this.deleteSession(sessionId);
+      throw error;
+    }
+    const runtime = this.getRuntime(sessionId);
+    runtime.client = this.createOpenAIClient();
+    runtime.background = true;
+    runtime.initialDelegation = prompt;
+    this.getRuntime(parentSessionId).background = true;
+    const grants = this.sessionPermissionAllows.get(parentSessionId);
+    if (grants) this.sessionPermissionAllows.set(sessionId, new Set(grants));
+    this.startBackgroundSession(sessionId);
+    return { sessionId, toolCallId, name, runId: subagent.runId };
+  }
+
+  /** Resuming a child reactivates its path, without issuing prompts to its ancestors. */
+  private beginSubagentRun(sessionId: string): void {
+    this.changeIndex((index, changed) => {
+      const byId = new Map(index.entries.map((entry) => [entry.id, entry]));
+      const entry = byId.get(sessionId);
+      if (!entry?.subagent) return null;
+      const agent = entry.subagent;
+      this.getRuntime(sessionId).background = true;
+      // Permission replies and answers continue the same unfinished run.
+      if (agent.delivery !== "pending") agent.runId = crypto.randomUUID();
+      agent.delivery = "pending";
+      agent.ownerPid = process.pid;
+      entry.status = "pending";
+      entry.failReason = null;
+      entry.askPermissions = undefined;
+      changed.add(entry);
+      let parent = byId.get(agent.parentSessionId);
+      while (parent && !changed.has(parent)) {
+        const runtime = this.getRuntime(parent.id);
+        runtime.background = true;
+        if (parent.status === "interrupted") {
+          runtime.pausedReason = undefined;
+          parent.status = "waiting_for_agent";
+          parent.failReason = null;
+          changed.add(parent);
+        }
+        byId.delete(parent.id);
+        parent = parent.subagent && byId.get(parent.subagent.parentSessionId);
+      }
+    });
+  }
+
+  private settleSubagent(sessionId: string): void {
+    if (this.disposed || this.isSessionRunning(sessionId)) return;
+    const parentId = this.changeIndex((index, changed) => {
+      const entry = index.entries.find((item) => item.id === sessionId);
+      const agent = entry?.subagent;
+      if (
+        !entry ||
+        agent?.delivery !== "pending" ||
+        !["completed", "failed", "interrupted", "permission_denied"].includes(entry.status)
+      )
+        return null;
+      // A blocked parent may still have unconsumed answers from earlier runs.
+      const body = entry.status === "completed" ? entry.assistantReply : entry.failReason;
+      const content = "Subagent " + agent.name + " " + entry.status + "\n" + (body ?? "");
+      (agent.pendingResults ??= []).push({ runId: agent.runId, content });
+      agent.delivery = "ready";
+      agent.ownerPid = undefined;
+      changed.add(entry);
+      return agent.parentSessionId;
+    });
+    if (!parentId) return;
+    const runtime = this.runtimes.get(sessionId);
+    if (runtime) runtime.client = undefined;
+    this.queueSubagentResult(parentId, sessionId);
+  }
+
+  // Reconnect durable waits and unconsumed results when opening a saved tree.
+  private restoreAgentTree(sessionId: string) {
+    const tree = this.listAgentTree(sessionId);
+    if (tree.length < 2) return;
+    this.getRuntime(sessionId).background = true;
+    for (const entry of tree.reverse()) {
+      const agent = entry.subagent;
+      if (!agent) continue;
+      const executing = entry.status === "processing" || entry.status === "pending";
+      if (!agent.delivery && !executing) continue;
+      if (agent.pendingResults?.length) {
+        // A crash can leave the index behind the parent's already persisted history.
+        const delivered = this.deliveredSubagentRuns(agent.parentSessionId, entry.id);
+        // Older whole-tree stops left an interruption notice queued for the stopped parent.
+        if (
+          !agent.runId &&
+          entry.status === "interrupted" &&
+          tree.some((parent) => parent.id === agent.parentSessionId && parent.status === "interrupted")
+        )
+          delivered.add(undefined);
+        if (agent.pendingResults.every((result) => delivered.has(result.runId)))
+          this.acknowledgeSubagentRuns(entry.id, delivered);
+        else this.queueSubagentResult(agent.parentSessionId, entry.id);
+        if (agent.delivery === "ready" && !executing) continue;
+      }
+      if (this.isSessionRunning(entry.id)) continue;
+      if (agent.ownerPid && agent.ownerPid !== process.pid) {
+        try {
+          process.kill(agent.ownerPid, 0);
+          continue;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") continue;
+        }
+      }
+      const runtime = this.getRuntime(entry.id);
+      runtime.background = true;
+      this.getRuntime(agent.parentSessionId).background = true;
+      if (executing) {
+        this.updateSessionEntry(entry.id, (current) => ({
+          ...current,
+          status: "interrupted",
+          failReason: "interrupted",
+        }));
+      }
+      this.settleSubagent(entry.id);
+    }
+  }
+
+  private queueSubagentResult(parentId: string, childId: string) {
+    if (!this.getSession(parentId)) return;
+    const parent = this.getRuntime(parentId);
+    parent.background = true;
+    parent.results.add(childId);
+    this.ensureSessionRunning(parentId);
+  }
+
+  private deliveredSubagentRuns(parentId: string, childId: string): Set<string | undefined> {
+    const runs = new Set<string | undefined>();
+    for (const message of this.listSessionMessages(parentId)) {
+      const link = message.meta?.subagentResult;
+      if (link?.sessionId === childId) runs.add(link.runId);
+    }
+    return runs;
+  }
+
+  private acknowledgeSubagentRuns(childId: string, delivered: Set<string | undefined>) {
+    this.updateSessionEntry(childId, (entry) => {
+      const agent = entry.subagent;
+      if (!agent?.pendingResults) return entry;
+      agent.pendingResults = agent.pendingResults.filter((result) => !delivered.has(result.runId));
+      if (!agent.pendingResults.length) {
+        agent.pendingResults = undefined;
+        if (agent.delivery === "ready") agent.delivery = undefined;
+      }
+      return entry;
+    });
+  }
+
+  /** Called only at a complete tool batch boundary. A pending approval keeps results durable. */
+  private consumeSubagentResults(sessionId: string): number {
+    const pending = this.getRuntime(sessionId).results;
+    if (!pending.size || this.hasTrailingPendingToolCalls(sessionId)) return 0;
+    let count = 0;
+    for (const id of pending) {
+      const agent = this.getSession(id)?.subagent;
+      if (agent?.parentSessionId === sessionId && agent.pendingResults?.length) {
+        const delivered = this.deliveredSubagentRuns(sessionId, id);
+        for (const { runId, content } of agent.pendingResults) {
+          if (delivered.has(runId)) continue;
+          const message = this.buildFollowUpMessage(sessionId, { role: "user", content });
+          message.meta = {
+            ...message.meta,
+            subagentResult: { sessionId: id, name: agent.name, toolCallId: agent.toolCallId, runId },
+          };
+          this.appendSessionMessage(sessionId, message);
+          delivered.add(runId);
+          this.onAssistantMessage(message, false);
+          count++;
+        }
+        this.acknowledgeSubagentRuns(id, delivered);
+      }
+      pending.delete(id);
+    }
+    return count;
+  }
+
+  async waitForAgentTreeIdle(sessionId: string): Promise<void> {
+    for (;;) {
+      const tasks = this.listAgentTree(sessionId)
+        .map((entry) => this.runtimes.get(entry.id)?.task)
+        .filter(Boolean);
+      if (!tasks.length) return;
+      await Promise.allSettled(tasks);
+    }
+  }
+
   listSessions(): SessionEntry[] {
     const index = this.loadSessionsIndex();
+    reconcileAgentWaits(index.entries);
     return index.entries;
   }
 
   getSession(sessionId: string): SessionEntry | null {
-    const index = this.loadSessionsIndex();
-    return index.entries.find((entry) => entry.id === sessionId) ?? null;
+    return this.listSessions().find((entry) => entry.id === sessionId) ?? null;
   }
 
   forkSession(sourceSessionId: string): string {
@@ -3048,6 +3422,17 @@ ${agentInstructions}
 
   private insertSession(entry: SessionEntry): void {
     const droppedEntries = this.changeIndex((index) => {
+      if (entry.subagent) {
+        const agent = entry.subagent;
+        if (!index.entries.some((item) => item.id === agent.parentSessionId))
+          throw new Error("Parent session is unavailable.");
+        if (
+          index.entries.some(
+            (item) => item.subagent?.rootSessionId === agent.rootSessionId && item.subagent.name === agent.name
+          )
+        )
+          throw new Error("Duplicate subagent name: " + agent.name);
+      }
       index.entries.push(entry);
       const sortedEntries = index.entries.slice().sort((a, b) => {
         const aTime = Date.parse(a.updateTime);
@@ -3057,7 +3442,17 @@ ${agentInstructions}
         }
         return bTime - aTime;
       });
-      const keptEntries = sortedEntries.slice(0, MAX_SESSION_ENTRIES);
+      const roots = new Set(
+        sortedEntries
+          .filter((item) => !item.subagent)
+          .slice(0, MAX_SESSION_ENTRIES)
+          .map((item) => item.id)
+      );
+      for (const item of sortedEntries) {
+        if (item.id === entry.id || this.isSessionRunning(item.id) || item.subagent?.delivery)
+          roots.add(item.subagent?.rootSessionId ?? item.id);
+      }
+      const keptEntries = sortedEntries.filter((item) => roots.has(item.subagent?.rootSessionId ?? item.id));
       const keptIds = new Set(keptEntries.map((item) => item.id));
       const droppedEntries = sortedEntries.filter((item) => !keptIds.has(item.id));
       index.entries = keptEntries;
@@ -3079,15 +3474,16 @@ ${agentInstructions}
    * Returns true if the session was found and deleted, false otherwise.
    */
   deleteSession(sessionId: string): boolean {
-    const targetEntry = this.changeIndex((index) => {
-      const position = index.entries.findIndex((entry) => entry.id === sessionId);
-      return position < 0 ? null : index.entries.splice(position, 1)[0];
+    const removed = this.changeIndex((index) => {
+      const tree = agentSubtree(index.entries, sessionId);
+      if (!tree.length || tree.some((item) => this.isSessionRunning(item.id))) return null;
+      const ids = new Set(tree.map((item) => item.id));
+      index.entries = index.entries.filter((item) => !ids.has(item.id));
+      return tree;
     });
-    if (!targetEntry) return false;
-    this.cleanupSessionResources(sessionId, {
-      removeMessages: true,
-      processIds: this.getProcessIds(targetEntry?.processes ?? null),
-    });
+    if (!removed) return false;
+    for (const item of removed)
+      this.cleanupSessionResources(item.id, { removeMessages: true, processIds: this.getProcessIds(item.processes) });
     return true;
   }
 
@@ -3469,7 +3865,7 @@ ${agentInstructions}
 
   // CLI, ACP and VSCode processes can all update the same project index.
   // Keep the read/modify/rename transaction synchronous and callbacks outside it.
-  private changeIndex<T>(change: (index: SessionsIndex) => T): T {
+  private changeIndex<T>(change: (index: SessionsIndex, changed: Set<SessionEntry>) => T): T {
     this.ensureProjectDir();
     const { sessionsIndexPath } = this.getProjectStorage();
     const deadline = Date.now() + 2000;
@@ -3485,14 +3881,25 @@ ${agentInstructions}
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
       }
     }
+    const changed = new Set<SessionEntry>();
+    let result: T;
     try {
       const index = this.loadSessionsIndex();
-      const result = change(index);
-      if (result !== null) this.saveSessionsIndex(index);
-      return result;
+      result = change(index, changed);
+      if (result !== null) {
+        reconcileAgentWaits(index.entries, changed);
+        this.saveSessionsIndex(index);
+      }
     } finally {
       unlock();
     }
+    for (const entry of changed) this.onSessionEntryUpdated?.(entry);
+    // A descendant settling can also complete an idle intermediate agent.
+    for (const entry of changed) {
+      if (entry.status === "completed" && entry.subagent?.delivery === "pending" && this.runtimes.has(entry.id))
+        this.settleSubagent(entry.id);
+    }
+    return result;
   }
 
   private saveSessionsIndex(index: SessionsIndex): void {
@@ -3619,15 +4026,14 @@ ${agentInstructions}
   }
 
   private updateSessionEntry(sessionId: string, updater: (entry: SessionEntry) => SessionEntry): SessionEntry | null {
-    const updated = this.changeIndex((index) => {
+    return this.changeIndex((index, changed) => {
       const position = index.entries.findIndex((entry) => entry.id === sessionId);
       if (position === -1) return null;
       const next = updater({ ...index.entries[position] });
       index.entries[position] = next;
+      changed.add(next);
       return next;
     });
-    if (updated) this.onSessionEntryUpdated?.(updated);
-    return updated;
   }
 
   private buildUserMessage(sessionId: string, prompt: UserPromptContent): SessionMessage {
@@ -3919,11 +4325,12 @@ ${agentInstructions}
     };
   }
 
-  private normalizeLlmToolCalls(rawToolCalls: unknown[] | null | undefined): unknown[] | null {
+  private normalizeLlmToolCalls(rawToolCalls: unknown[] | null | undefined, sessionId?: string): unknown[] | null {
     if (!Array.isArray(rawToolCalls) || rawToolCalls.length === 0) {
       return null;
     }
 
+    let delegatedIds: Set<string> | undefined;
     return rawToolCalls.map((toolCall) => {
       if (!toolCall || typeof toolCall !== "object" || Array.isArray(toolCall)) {
         return toolCall;
@@ -3931,6 +4338,17 @@ ${agentInstructions}
 
       const record = toolCall as Record<string, unknown>;
       const id = typeof record.id === "string" ? record.id.trim() : "";
+      // Some providers reuse call IDs across turns. Keep durable agent links unambiguous
+      // while retaining the stored ID when resuming an unfinished call.
+      if (sessionId && id && parseToolCallForPermissions(record)?.function.name === "subagent") {
+        delegatedIds ??= new Set(
+          this.listSessions().flatMap(({ subagent }) =>
+            subagent?.parentSessionId === sessionId ? [subagent.toolCallId] : []
+          )
+        );
+        if (delegatedIds.has(id)) return { ...record, id: generateToolCallId() };
+        delegatedIds.add(id);
+      }
       if (id) {
         return toolCall;
       }
@@ -4023,11 +4441,12 @@ ${agentInstructions}
     const hooks: ToolExecutionHooks = {
       signal: this.runtimes.get(sessionId)?.controller?.signal,
       onProcessExit: (pid) => this.removeSessionProcess(sessionId, pid),
-      onProcessStdout: (pid, chunk) => this.onProcessStdout?.(Number(pid), chunk),
+      onProcessStdout: (pid, chunk) => this.onProcessStdout?.(Number(pid), chunk, sessionId),
       onProcessTimeoutControl: (pid, control) => this.setSessionProcessTimeoutControl(sessionId, pid, control),
       onBackgroundProcessComplete: (completion) => this.addBackgroundProcessCompletionMessage(sessionId, completion),
       onBeforeFileMutation: (filePath) => this.prepareFileMutationCheckpoint(sessionId, filePath),
-      writeFile: this.writeFile,
+      writeFile: this.writeFile ? (request) => this.writeFile!(request, sessionId) : undefined,
+      onSpawnSubagent: (toolCallId, task) => this.spawnSubagent(sessionId, toolCallId, task),
       onAfterFileMutation: (filePath) => this.recordFileMutationCheckpoint(sessionId, filePath),
       onPluginRateLimitExceeded: (tool) => this.recordPluginRateLimitExceeded(sessionId, tool),
       onLoadSkill: (skillName) => this.loadSkillForToolBatch(sessionId, skillName, loadedSkillNames),
@@ -4041,7 +4460,7 @@ ${agentInstructions}
     for (const toolCall of parsedToolCalls) {
       if (hooks.shouldStop?.()) break;
       const blockedResult = buildPermissionToolExecution(toolCall, options);
-      if (!blockedResult) this.onToolStart?.(toolCall.id);
+      if (!blockedResult) this.onToolStart?.(toolCall.id, sessionId);
       const executions = blockedResult
         ? [blockedResult]
         : await this.toolExecutor.executeToolCalls(sessionId, [toolCall], {
@@ -4061,6 +4480,8 @@ ${agentInstructions}
           toolFunction,
           execution.result.name === "skill" ? execution.result.metadata : undefined
         );
+        if (execution.result.name === "subagent" && execution.result.ok)
+          toolMessage.meta = { ...toolMessage.meta, subagent: execution.result.metadata?.subagent as SubagentLink };
         this.appendSessionMessage(sessionId, toolMessage);
         this.onAssistantMessage(toolMessage, true);
         for (const followUpMessage of execution.result.followUpMessages ?? []) {
@@ -4516,6 +4937,7 @@ ${agentInstructions}
       planMode: value.planMode === true,
       usingPlus: value.usingPlus === true,
       pluginRateLimitedTool: this.normalizePluginRateLimitedTool(value.pluginRateLimitedTool),
+      subagent: normalizeSubagent(value.subagent, value.assistantReply ?? value.failReason),
       forkedFrom: this.normalizeForkedFrom(value.forkedFrom),
     };
   }
@@ -4548,6 +4970,7 @@ ${agentInstructions}
       status === "failed" ||
       status === "pending" ||
       status === "processing" ||
+      status === "waiting_for_agent" ||
       status === "waiting_for_user" ||
       status === "completed" ||
       status === "interrupted" ||

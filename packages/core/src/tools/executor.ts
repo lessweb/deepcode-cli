@@ -4,6 +4,7 @@ import { handleEditTool } from "./edit-handler";
 import { handleReadImageTool } from "./read-image-handler";
 import { handleReadTool } from "./read-handler";
 import { handleSkillTool } from "./skill-handler";
+import { handleSubagentTool } from "./subagent-handler";
 import { handleUpdatePlanTool } from "./update-plan-handler";
 import { handleUnderstandImageTool } from "./understand-image-handler";
 import { handleWebSearchTool } from "./web-search-handler";
@@ -96,6 +97,7 @@ export class ToolExecutor {
     this.toolHandlers.set("write", handleWriteTool);
     this.toolHandlers.set("edit", handleEditTool);
     this.toolHandlers.set("skill", handleSkillTool);
+    this.toolHandlers.set("subagent", handleSubagentTool);
     this.toolHandlers.set("AskUserQuestion", handleAskUserQuestionTool);
     this.toolHandlers.set("UpdatePlan", handleUpdatePlanTool);
     this.toolHandlers.set("UnderstandImage", handleUnderstandImageTool);
@@ -186,6 +188,7 @@ export class ToolExecutor {
         onBeforeFileMutation: hooks?.onBeforeFileMutation,
         onAfterFileMutation: hooks?.onAfterFileMutation,
         onPluginRateLimitExceeded: hooks?.onPluginRateLimitExceeded,
+        onSpawnSubagent: hooks?.onSpawnSubagent,
         onLoadSkill: hooks?.onLoadSkill,
       });
       hooks?.signal?.throwIfAborted();

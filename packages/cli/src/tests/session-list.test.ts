@@ -15,6 +15,7 @@ test("formatSessionStatus maps status values to display labels", () => {
   assert.equal(formatSessionStatus("completed"), "done");
   assert.equal(formatSessionStatus("processing"), "running");
   assert.equal(formatSessionStatus("pending"), "pending");
+  assert.equal(formatSessionStatus("waiting_for_agent"), "waiting");
   assert.equal(formatSessionStatus("waiting_for_user"), "waiting");
   assert.equal(formatSessionStatus("failed"), "failed");
   assert.equal(formatSessionStatus("interrupted"), "stopped");

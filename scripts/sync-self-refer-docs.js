@@ -7,6 +7,7 @@ const output = join(root, "packages/core/templates/skills/bundled/deepcode-self-
 const topics = [
   "quickstart",
   "configuration",
+  "agents",
   "agent-skills",
   "agents-md",
   "plan-mode",
