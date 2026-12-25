@@ -2973,10 +2973,16 @@
             refreshSlashMenu();
             return;
           }
-          if (event.key === "Enter") {
-            event.preventDefault();
-            selectSlashCommand(slashMatches[slashIndex]);
-            return;
+          const selectBySpace = event.key === " " && isCaretCollapsedAtEnd(promptInput);
+          if (selectBySpace || event.key === "Enter") {
+            const selected = selectBySpace
+              ? DeepcodeComposer.findExactSlashCommand(slashMatches, promptInput.value)
+              : slashMatches[slashIndex];
+            if (selected) {
+              event.preventDefault();
+              selectSlashCommand(selected);
+              return;
+            }
           }
         }
         // History navigation: only intercept ArrowUp/Down at the very start/end of the textarea.

@@ -6,6 +6,7 @@ import type { SkillInfo } from "@vegamo/deepcode-core";
 
 export {
   filterSlashCommands,
+  findExactSlashCommand,
   getSlashToken,
   resolveSlashSubmission,
   formatSlashCommandDescription,

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { test } from "node:test";
+import vm from "node:vm";
 import type { SkillInfo } from "@vegamo/deepcode-core";
+import * as DeepcodeComposer from "../composer.js";
 import {
   ComposerState,
   buildComposerCommands,
@@ -32,6 +35,52 @@ test("composer exposes only supported commands and shares CLI matching and parsi
   assert.equal(submission?.kind, "plan");
   assert.equal(submission?.kind === "plan" && submission.text, "Review this\n  carefully");
   assert.equal(resolveSlashSubmission(items, "/unknown"), null);
+});
+
+test("webview space only selects an exact visible command at the end of the input", () => {
+  const html = fs.readFileSync(new URL("../../resources/webview.html", import.meta.url), "utf8");
+  const start = html.indexOf('promptInput.addEventListener("keydown"');
+  const end = html.indexOf("function removeStreamingBubble()", start);
+  assert.ok(start >= 0 && end > start);
+  const commands = buildComposerCommands([{ name: "planner", description: "Planner", path: "/planner/SKILL.md" }]);
+  const promptInput = Object.assign(new EventTarget(), { value: "", selectionStart: 0, selectionEnd: 0 });
+  const selected: string[] = [];
+  const context = {
+    DeepcodeComposer,
+    promptInput,
+    historyCursor: -1,
+    slashPopup: { classList: { contains: () => context.slashMatches.length > 0 && !context.dismissed } },
+    dismissed: false,
+    slashMatches: commands,
+    slashIndex: 0,
+    selectSlashCommand: (item: (typeof commands)[number]) => selected.push(item.name),
+  };
+  vm.runInNewContext(html.slice(start, end), context);
+
+  function press(text: string, options = {}, start = text.length, end = start) {
+    Object.assign(promptInput, { value: text, selectionStart: start, selectionEnd: end });
+    context.slashMatches = filterSlashCommands(commands, text);
+    const event = Object.assign(new Event("keydown", { cancelable: true }), { key: " " }, options);
+    promptInput.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
+  for (const text of ["/", "/pla", "/pla n", "/plan1", "/PLAN", "/plan task"]) {
+    assert.equal(press(text), false, text);
+  }
+  assert.equal(press("/plan", {}, 4), false);
+  assert.equal(press("/plan", {}, 3, 5), false);
+  assert.equal(press("/plan", { isComposing: true }), false);
+  assert.equal(press("/plan", { shiftKey: true }), false);
+  context.dismissed = true;
+  assert.equal(press("/plan"), false);
+  context.dismissed = false;
+  assert.deepEqual(selected, []);
+
+  assert.equal(press("/plan"), true);
+  assert.equal(press("/planner"), true);
+  assert.equal(press("/pla", { key: "Enter" }), true);
+  assert.deepEqual(selected, ["plan", "planner", "planner"]);
 });
 
 test("manual cancellation survives session events, but continuation preserves the running mode", () => {
