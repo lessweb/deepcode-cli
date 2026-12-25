@@ -281,11 +281,9 @@ export function getRuntimeContext(projectRoot: string, model?: string, addWorkin
   const env = {
     "root path": projectRoot,
     pwd: projectRoot,
-    "additional working dirs": addWorkingDirs.length
-      ? addWorkingDirs.map((directory) =>
-          path.isAbsolute(directory) ? path.resolve(directory) : path.resolve(projectRoot, directory)
-        )
-      : undefined,
+    "additional working dirs": addWorkingDirs.map((directory) =>
+      path.isAbsolute(directory) ? path.resolve(directory) : path.resolve(projectRoot, directory)
+    ),
     homedir: os.homedir(),
     "system info": uname,
     harness: `deepcode@${corePackage.version}`,

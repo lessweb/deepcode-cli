@@ -314,8 +314,8 @@ test("getRuntimeContext includes current date, model guidance, and additional wo
   assert.equal(prompt.includes('"additional working dirs"'), true);
   assert.equal(prompt.includes(JSON.stringify(path.resolve("/tmp/project", "../shared"))), true);
   assert.equal(prompt.includes(JSON.stringify(path.resolve("/tmp/project", "/opt/project"))), true);
-  assert.equal(getRuntimeContext("/tmp/project").includes('"additional working dirs"'), false);
-  assert.equal(getRuntimeContext("/tmp/project", undefined, []).includes('"additional working dirs"'), false);
+  assert.equal(getRuntimeContext("/tmp/project").includes('"additional working dirs": []'), true);
+  assert.equal(getRuntimeContext("/tmp/project", undefined, []).includes('"additional working dirs": []'), true);
 
   const { version } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   assert.equal(prompt.includes(`"harness": "deepcode@${version}"`), true);
