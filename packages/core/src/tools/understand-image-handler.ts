@@ -1,4 +1,5 @@
 import { resolvePlusHost } from "../common/plus-subscription";
+import { attributionHeaders } from "../common/attribution";
 import { randomUUID } from "crypto";
 import * as fs from "fs";
 import * as path from "path";
@@ -68,13 +69,11 @@ export async function handleUnderstandImageTool(
     const response = await fetch(`${resolvePlusHost(plusApiKey)}/api/plugin/understand-image`, {
       method: "POST",
       signal: context.signal,
-      headers:
-        machineId || plusApiKey
-          ? {
-              ...(machineId ? { Token: machineId } : {}),
-              ...(plusApiKey ? { "PLUS-API-KEY": plusApiKey } : {}),
-            }
-          : undefined,
+      headers: {
+        ...attributionHeaders(),
+        ...(machineId ? { Token: machineId } : {}),
+        ...(plusApiKey ? { "PLUS-API-KEY": plusApiKey } : {}),
+      },
       body: form,
     });
     if (!response.ok) {

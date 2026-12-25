@@ -160,6 +160,7 @@ export { killProcessTree } from "./common/process-tree";
 export { TENCENT_MIRROR_REGISTRY } from "./common/npm-registry";
 export { launchNotifyScript } from "./common/notify";
 export { reportNewPrompt } from "./common/telemetry";
+export { APP_IDENTITY, attributionHeaders, userAgent, withAttributionHeaders } from "./common/attribution";
 export { DEEPSEEK_V4_MODELS, supportsMultimodal, defaultsToThinkingMode } from "./common/model-capabilities";
 export type { MultimodalMode } from "./common/model-capabilities";
 export { findGitBashPath, resolveShellPath, setShellIfWindows } from "./common/shell-utils";

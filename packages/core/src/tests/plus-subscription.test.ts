@@ -7,6 +7,7 @@ import {
   withPlusSubscription,
   type PlusSubscriptionStatus,
 } from "../common/plus-subscription";
+import { userAgent } from "../common/attribution";
 import type { DeepcodePlusSettings } from "../settings";
 
 test("connection selection covers all plans, subscription states and missing credentials", () => {
@@ -46,7 +47,10 @@ test("subscription check uses authenticated GET and only the exact HTTP status",
     const result = await checkPlusSubscription("sk-aaaaaaaaaaaaaaaaaaaaaaaa", undefined, async (url, options) => {
       assert.equal(url, `${DEEPCODE_PLUS_BASE_URL}/models`);
       assert.equal(options.method, "GET");
-      assert.deepEqual(options.headers, { Authorization: "Bearer sk-aaaaaaaaaaaaaaaaaaaaaaaa" });
+      assert.deepEqual(options.headers, {
+        Authorization: "Bearer sk-aaaaaaaaaaaaaaaaaaaaaaaa",
+        "user-agent": userAgent(),
+      });
       assert.equal(options.redirect, "manual");
       return {
         status,

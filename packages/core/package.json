@@ -23,6 +23,10 @@
       "types": "./dist/common/doctor-api.d.ts",
       "import": "./dist/common/doctor-api.js"
     },
+    "./common/attribution": {
+      "types": "./dist/common/attribution.d.ts",
+      "import": "./dist/common/attribution.js"
+    },
     "./common/plus-subscription": {
       "types": "./dist/common/plus-subscription.d.ts",
       "import": "./dist/common/plus-subscription.js"

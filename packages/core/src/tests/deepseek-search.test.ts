@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import type OpenAI from "openai";
 import type { ToolExecutionContext } from "../tools/executor";
 import { handleWebSearchTool } from "../tools/web-search-handler";
+import { userAgent } from "../common/attribution";
 
 const source = {
   title: "DeepSeek release",
@@ -64,7 +65,11 @@ test("official search sends the original query, overrides scripts and formats so
   assert.equal(init.method, "POST");
   assert.equal(init.redirect, "error");
   assert.equal(init.signal, f.controller.signal);
-  assert.deepEqual(init.headers, { Authorization: "Bearer sk-test", "Content-Type": "application/json" });
+  assert.deepEqual(init.headers, {
+    Authorization: "Bearer sk-test",
+    "Content-Type": "application/json",
+    "user-agent": userAgent(),
+  });
   assert.deepEqual(JSON.parse(String(init.body)), { query, count: 10, need_content: false });
   assert.equal(f.starts.length, 1);
   assert.deepEqual(f.exits, f.starts);

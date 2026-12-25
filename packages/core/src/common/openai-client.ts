@@ -11,6 +11,7 @@ import {
   type OpenAIConnectionContext,
 } from "./plus-subscription";
 import type { CreateOpenAIClient } from "./tool-types";
+import { withAttributionHeaders } from "./attribution";
 export { resolveOpenAIConnection, DEEPCODE_PLUS_BASE_URL } from "./plus-subscription";
 
 // Custom undici Agent with a 180-second keepAlive timeout.  The default
@@ -114,7 +115,8 @@ export function createOpenAIClient(
     apiKey: connection.apiKey,
     baseURL: connection.baseURL || undefined,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    fetch: (url: any, init: any) => undiciFetch(url, { ...init, dispatcher: keepAliveAgent }),
+    fetch: (url: any, init: any) =>
+      undiciFetch(url, { ...init, headers: withAttributionHeaders(init?.headers), dispatcher: keepAliveAgent }),
   });
   cachedOpenAIKey = cacheKey;
 
