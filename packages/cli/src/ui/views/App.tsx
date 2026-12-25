@@ -21,6 +21,7 @@ import { AskUserQuestionPrompt } from "./AskUserQuestionPrompt";
 import { McpStatusList } from "./McpStatusList";
 import { StatusPanel } from "./StatusPanel";
 import { buildProcessOutputItems } from "../core/process-output";
+import { extractSessionStatusUsage, hasSessionStats } from "../core/session-status";
 import { ProcessStdoutView } from "./ProcessStdoutView";
 import {
   type AskUserQuestionAnswers,
@@ -35,7 +36,7 @@ import {
   type PlanImplementationChoice,
 } from "./PlanImplementationPrompt";
 import { buildExitSummaryText, buildPluginRateLimitHintText, buildResumeHintText } from "../exit-summary";
-import { RawMode, useRawModeContext } from "../contexts";
+import { RawMode, useAppContext, useRawModeContext } from "../contexts";
 import { renderMessageToStdout } from "../components/MessageView/utils";
 import {
   buildPromptDraftFromSessionMessage,
@@ -96,6 +97,7 @@ function App({
   onRestart,
 }: AppProps): React.ReactElement {
   const { exit, waitUntilRenderFlush } = useApp();
+  const { version } = useAppContext();
   const { stdout, write } = useStdout();
   const terminalTitle = useMemo(() => createTerminalTitle(stdout), [stdout]);
   const { columns, rows } = useWindowSize();
@@ -700,7 +702,7 @@ function App({
       if (submission.command === "status") {
         setPromptDraft(submission.savedDraft ?? null);
         setErrorLine(null);
-        setView("status");
+        navigateToSubView("status");
         return;
       }
 
@@ -1495,22 +1497,8 @@ function App({
 
   const canInterrupt = busy || activeStatus === "waiting_for_agent";
   const currentSession = activeSessionId ? sessionManager.getSession(activeSessionId) : null;
-  const currentStats = currentSession?.stats;
-  const promptTokens =
-    typeof currentSession?.usage?.prompt_tokens === "number" ? currentSession.usage.prompt_tokens : 0;
-  const cachedInputTokens =
-    typeof currentSession?.usage?.prompt_cache_hit_tokens === "number"
-      ? currentSession.usage.prompt_cache_hit_tokens
-      : typeof currentSession?.usage?.prompt_tokens_details?.cached_tokens === "number"
-        ? currentSession.usage.prompt_tokens_details.cached_tokens
-        : 0;
-  const statusUsage = currentSession?.usage
-    ? {
-        promptTokens: Math.max(0, promptTokens - cachedInputTokens),
-        cachedInputTokens: Math.max(0, cachedInputTokens),
-        outputTokens: Math.max(0, currentSession.usage.completion_tokens ?? 0),
-      }
-    : undefined;
+  const currentStats = hasSessionStats(currentSession?.stats) ? currentSession?.stats : undefined;
+  const statusUsage = extractSessionStatusUsage(currentSession?.usage);
   const chatControls = (
     <Box ref={controlsRef} flexDirection="column" width={screenWidth}>
       {view === "chat" &&
@@ -1607,9 +1595,13 @@ function App({
       ) : view === "status" ? (
         <StatusPanel
           width={screenWidth}
+          title="Deep Code"
+          version={version}
           model={resolvedSettings.model}
+          reasoningEffort={resolvedSettings.thinkingEnabled ? resolvedSettings.reasoningEffort : undefined}
           directory={projectRoot}
           permissions={resolvedSettings.permissions.defaultMode}
+          sessionTitle={currentSession?.summary}
           session={activeSessionId}
           usage={statusUsage}
           activity={currentStats}

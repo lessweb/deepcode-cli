@@ -132,7 +132,7 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
     kind: "status",
     name: "status",
     label: "/status",
-    description: "Show session status and usage",
+    description: "Show session statistics and token usage",
   },
   {
     kind: "raw",

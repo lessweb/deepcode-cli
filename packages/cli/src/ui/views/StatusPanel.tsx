@@ -1,34 +1,25 @@
 import React from "react";
 import { Box, Text, useInput } from "ink";
+import type { SessionStats } from "@vegamo/deepcode-core";
+import type { SessionStatusUsage } from "../core/session-status";
 
-const INDENT = 2;
 const RULE = "─";
+const THEME_COLOR = "#229ac3";
 
-export type StatusUsage = {
-  promptTokens?: number;
-  cachedInputTokens?: number;
-  outputTokens?: number;
-};
-
-export type StatusActivity = {
-  turns?: number;
-  steps?: number;
-  llmTimeMs?: number;
-  toolTimeMs?: number;
-  ttftMs?: number;
-  ttftCount?: number;
-  outputTokens?: number;
-  decodeTimeMs?: number;
-};
+export type StatusUsage = SessionStatusUsage;
 
 export type StatusPanelProps = {
   width: number;
+  title?: string;
+  version?: string;
   model: string;
+  reasoningEffort?: string;
   directory: string;
   permissions: string;
+  sessionTitle?: string | null;
   session?: string | null;
   usage?: StatusUsage;
-  activity?: StatusActivity;
+  activity?: Partial<SessionStats>;
   onCancel?: () => void;
 };
 
@@ -53,19 +44,27 @@ function formatPercent(value: number | undefined): string | null {
   return `${Math.round(Math.min(1, value) * 100)}%`;
 }
 
-function valueOrDash(value: string | undefined): string {
+function valueOrDash(value: string | null | undefined): string {
   return value && value.trim() ? value : "—";
 }
 
 function Rule({ width }: { width: number }): React.ReactElement {
-  return <Text dimColor>{RULE.repeat(Math.max(1, width - INDENT * 2))}</Text>;
+  return <Text dimColor>{RULE.repeat(Math.max(1, width))}</Text>;
 }
 
-function Row({ label, value }: { label: string; value: string }): React.ReactElement {
+function Row({ label, value, width }: { label: string; value: string; width: number }): React.ReactElement {
+  const labelWidth = Math.min(Math.max(12, Math.floor(width * 0.45)), Math.max(1, width - 2));
+  const valueWidth = Math.max(1, width - labelWidth - 1);
   return (
-    <Box justifyContent="space-between" width="100%">
-      <Text dimColor>{label}</Text>
-      <Text>{value}</Text>
+    <Box width={width}>
+      <Box width={labelWidth}>
+        <Text dimColor wrap="truncate-end">
+          {label}
+        </Text>
+      </Box>
+      <Box width={valueWidth}>
+        <Text wrap="truncate-end">{value}</Text>
+      </Box>
     </Box>
   );
 }
@@ -83,13 +82,23 @@ function Section({
 }): React.ReactElement {
   return (
     <Box flexDirection="column" width={width}>
-      <Box justifyContent="space-between">
-        <Text bold>{title}</Text>
-        {titleValue ? <Text>{titleValue}</Text> : null}
+      <Box width={width}>
+        <Box width={titleValue ? Math.max(1, width - titleValue.length - 1) : width}>
+          <Text bold color={THEME_COLOR} wrap="truncate-end">
+            {title}
+          </Text>
+        </Box>
+        {titleValue ? (
+          <Box width={Math.max(1, titleValue.length + 1)}>
+            <Text dimColor wrap="truncate-end">
+              {` ${titleValue}`}
+            </Text>
+          </Box>
+        ) : null}
       </Box>
       <Rule width={width} />
       {rows.map((row) => (
-        <Row key={row.label} {...row} />
+        <Row key={row.label} width={width} {...row} />
       ))}
     </Box>
   );
@@ -110,7 +119,7 @@ function buildUsageRows(usage: StatusUsage | undefined): Array<{ label: string; 
   ];
 }
 
-function buildActivityRows(activity: StatusActivity | undefined): Array<{ label: string; value: string }> {
+function buildActivityRows(activity: Partial<SessionStats> | undefined): Array<{ label: string; value: string }> {
   if (!activity) return [];
   const rows: Array<{ label: string; value: string }> = [];
   if (activity.llmTimeMs !== undefined) rows.push({ label: "LLM time", value: formatDuration(activity.llmTimeMs) });
@@ -133,9 +142,13 @@ function buildActivityRows(activity: StatusActivity | undefined): Array<{ label:
 
 export const StatusPanel = React.memo(function StatusPanel({
   width,
+  title = "Deep Code",
+  version,
   model,
+  reasoningEffort,
   directory,
   permissions,
+  sessionTitle,
   session,
   usage,
   activity,
@@ -144,7 +157,9 @@ export const StatusPanel = React.memo(function StatusPanel({
   useInput((input, key) => {
     if (key.escape || (key.ctrl && (input === "c" || input === "C"))) onCancel?.();
   });
-  const panelWidth = Math.max(1, width - INDENT * 2);
+  const outerWidth = Math.max(10, width - 2);
+  const panelWidth = Math.max(4, outerWidth - 4);
+  const modelValue = reasoningEffort ? `${model} (thinking ${reasoningEffort})` : model;
   const activityRows = buildActivityRows(activity);
   const usageRows = buildUsageRows(usage);
   const activityTitleValue = activity
@@ -157,24 +172,31 @@ export const StatusPanel = React.memo(function StatusPanel({
     : undefined;
 
   return (
-    <Box flexDirection="column" width={width} paddingLeft={INDENT}>
+    <Box flexDirection="column" width={outerWidth} marginLeft={1} paddingX={1} borderStyle="round" borderDimColor>
+      <Box width={panelWidth}>
+        <Text color={THEME_COLOR} bold wrap="truncate-end">
+          {title}
+          {version ? <Text dimColor>{` (v${version.replace(/^v/i, "")})`}</Text> : null}
+        </Text>
+      </Box>
       <Section
         width={panelWidth}
         title="Status"
         rows={[
-          { label: "Model", value: valueOrDash(model) },
+          { label: "Model", value: valueOrDash(modelValue) },
           { label: "Directory", value: valueOrDash(directory) },
           { label: "Permissions", value: valueOrDash(permissions) },
           { label: "Session", value: valueOrDash(session ?? "none") },
+          { label: "Title", value: valueOrDash(sessionTitle) },
         ]}
       />
       {activityRows.length > 0 ? (
-        <Box marginTop={1}>
+        <Box marginTop={1} width={panelWidth}>
           <Section width={panelWidth} title="Session statistics" titleValue={activityTitleValue} rows={activityRows} />
         </Box>
       ) : null}
       {usageRows.length > 0 ? (
-        <Box marginTop={1}>
+        <Box marginTop={1} width={panelWidth}>
           <Section
             width={panelWidth}
             title="Token usage"
@@ -183,6 +205,11 @@ export const StatusPanel = React.memo(function StatusPanel({
           />
         </Box>
       ) : null}
+      <Box width={panelWidth}>
+        <Text dimColor wrap="truncate-end">
+          Esc to close
+        </Text>
+      </Box>
     </Box>
   );
 });

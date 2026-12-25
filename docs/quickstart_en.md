@@ -151,6 +151,7 @@ Type `/` in the input box to open the command menu.
 | `/init` | Create an `AGENTS.md` instruction file for the current project |
 | `/skills` | Show available Agent Skills |
 | `/mcp` | Show MCP server status and available tools |
+| `/status` | Show session statistics and token usage |
 | `/undo` | Restore code and/or conversation to an earlier point |
 | `/raw` | Open the display mode menu or specify `lite`, `normal` or `raw-scrollback` |
 | `/exit` | Quit Deep Code |
