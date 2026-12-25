@@ -19,7 +19,9 @@ import { findExpandedThinkingId } from "../core/thinking-state";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { AskUserQuestionPrompt } from "./AskUserQuestionPrompt";
 import { McpStatusList } from "./McpStatusList";
+import { StatusPanel } from "./StatusPanel";
 import { buildProcessOutputItems } from "../core/process-output";
+import { extractSessionStatusUsage, hasSessionStats } from "../core/session-status";
 import { ProcessStdoutView } from "./ProcessStdoutView";
 import {
   type AskUserQuestionAnswers,
@@ -34,7 +36,7 @@ import {
   type PlanImplementationChoice,
 } from "./PlanImplementationPrompt";
 import { buildExitSummaryText, buildPluginRateLimitHintText, buildResumeHintText } from "../exit-summary";
-import { RawMode, useRawModeContext } from "../contexts";
+import { RawMode, useAppContext, useRawModeContext } from "../contexts";
 import { renderMessageToStdout } from "../components/MessageView/utils";
 import {
   buildPromptDraftFromSessionMessage,
@@ -73,7 +75,7 @@ import { writeRawMode } from "../../common/cli-config";
 import { StaticMessageHistory } from "../components/StaticMessageHistory";
 import { isSshSession } from "../../utils/ssh";
 
-type View = "chat" | "session-list" | "agent-list" | "worktree-list" | "undo" | "mcp-status";
+type View = "chat" | "session-list" | "agent-list" | "worktree-list" | "undo" | "mcp-status" | "status";
 
 type AppProps = {
   projectRoot: string;
@@ -95,6 +97,7 @@ function App({
   onRestart,
 }: AppProps): React.ReactElement {
   const { exit, waitUntilRenderFlush } = useApp();
+  const { version } = useAppContext();
   const { stdout, write } = useStdout();
   const terminalTitle = useMemo(() => createTerminalTitle(stdout), [stdout]);
   const { columns, rows } = useWindowSize();
@@ -548,7 +551,10 @@ function App({
         return;
       }
       setCommandNotice(null);
-      if (missingWorktree && !["copy", "new", "resume", "subagents", "worktree"].includes(submission.command ?? "")) {
+      if (
+        missingWorktree &&
+        !["copy", "new", "resume", "subagents", "worktree", "status"].includes(submission.command ?? "")
+      ) {
         setErrorLine("Cannot run commands in a missing worktree.");
         return;
       }
@@ -691,6 +697,12 @@ function App({
         setPromptDraft(submission.savedDraft ?? null);
         setMcpStatuses(sessionManager.getMcpStatus());
         navigateToSubView("mcp-status");
+        return;
+      }
+      if (submission.command === "status") {
+        setPromptDraft(submission.savedDraft ?? null);
+        setErrorLine(null);
+        navigateToSubView("status");
         return;
       }
 
@@ -1484,6 +1496,9 @@ function App({
   );
 
   const canInterrupt = busy || activeStatus === "waiting_for_agent";
+  const currentSession = activeSessionId ? sessionManager.getSession(activeSessionId) : null;
+  const currentStats = hasSessionStats(currentSession?.stats) ? currentSession?.stats : undefined;
+  const statusUsage = extractSessionStatusUsage(currentSession?.usage);
   const chatControls = (
     <Box ref={controlsRef} flexDirection="column" width={screenWidth}>
       {view === "chat" &&
@@ -1576,6 +1591,21 @@ function App({
             const latest = resolveCurrentSettings(projectRoot, settingsFile);
             void sessionManager.reconnectMcpServer(name, latest.mcpServers?.[name]);
           }}
+        />
+      ) : view === "status" ? (
+        <StatusPanel
+          width={screenWidth}
+          title="Deep Code"
+          version={version}
+          model={resolvedSettings.model}
+          reasoningEffort={resolvedSettings.thinkingEnabled ? resolvedSettings.reasoningEffort : undefined}
+          directory={projectRoot}
+          permissions={resolvedSettings.permissions.defaultMode}
+          sessionTitle={currentSession?.summary}
+          session={activeSessionId}
+          usage={statusUsage}
+          activity={currentStats}
+          onCancel={() => setView("chat")}
         />
       ) : !missingWorktree &&
         shouldShowQuestionPrompt &&

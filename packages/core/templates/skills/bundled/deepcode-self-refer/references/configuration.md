@@ -56,7 +56,7 @@ Deep Code 使用 `settings.json` 设置文件进行持久化配置，支持两�
 | `enabledSkills`      | object    | 按 skill 名称启用或禁用 skill 的配置                                 |
 | `statusline`         | object    | 状态栏插件配置(参见 [statusline.md](./statusline.md))               |
 | `history` | object | 用户输入历史的保存和大小限制 |
-| `maxSessionEntries` | number | 每个项目保留的主会话数上限，须为正整数，默认 `50`。修改后，下次创建会话时才按新上限清理旧会话。 |
+| `maxSessionEntries` | number | 每个项目保留的主会话数上限，默认 `50` |
 
 #### `env` 子字段
 

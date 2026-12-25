@@ -103,6 +103,7 @@ export type PromptSubmission = PermissionReply & {
     | "copy"
     | "undo"
     | "mcp"
+    | "status"
     | "exit";
 };
 
@@ -1017,6 +1018,11 @@ export const PromptInput = React.memo(function PromptInput({
     }
     if (item.kind === "mcp") {
       onSubmit({ text: "/mcp", imageUrls: [], command: "mcp", savedDraft: snapshotDraft() });
+      resetPromptInput();
+      return;
+    }
+    if (item.kind === "status") {
+      onSubmit({ text: "/status", imageUrls: [], command: "status", savedDraft: snapshotDraft() });
       resetPromptInput();
       return;
     }

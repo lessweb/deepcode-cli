@@ -50,6 +50,7 @@ import {
   type ToolExecutionHooks,
   type ToolExecutionFollowUpMessage,
   type ToolExecutionResult,
+  type ToolCallExecution,
 } from "./tools/executor";
 import { McpManager } from "./mcp/mcp-manager";
 import {
@@ -285,6 +286,61 @@ function getTotalTokens(usage: ModelUsage | null | undefined): number {
   return typeof totalTokens === "number" ? totalTokens : 0;
 }
 
+function getCompletionTokens(usage: ModelUsage | null | undefined): number {
+  return typeof usage?.completion_tokens === "number" && Number.isFinite(usage.completion_tokens)
+    ? Math.max(0, usage.completion_tokens)
+    : 0;
+}
+
+function emptySessionStats(): SessionStats {
+  return {
+    turns: 0,
+    steps: 0,
+    llmTimeMs: 0,
+    decodeTimeMs: 0,
+    ttftMs: 0,
+    ttftCount: 0,
+    toolTimeMs: 0,
+    outputTokens: 0,
+  };
+}
+
+type CompletionTiming = {
+  llmTimeMs: number;
+  ttftMs: number | null;
+  decodeTimeMs: number;
+};
+
+type CompletionResponse = {
+  choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
+  usage?: ModelUsage | null;
+  timing?: CompletionTiming;
+};
+
+export function addCompletionStats(
+  current: SessionStats | undefined,
+  timing: CompletionTiming | undefined,
+  usage: ModelUsage | null | undefined,
+  toolTimeMs = 0
+): SessionStats {
+  const stats = current ?? emptySessionStats();
+  if (!timing) {
+    return toolTimeMs > 0 ? { ...stats, toolTimeMs: stats.toolTimeMs + toolTimeMs } : stats;
+  }
+  const completionTokens = getCompletionTokens(usage);
+  const hasDecodeUsage = completionTokens > 0 && timing.decodeTimeMs > 0;
+  return {
+    ...stats,
+    steps: stats.steps + 1,
+    llmTimeMs: stats.llmTimeMs + timing.llmTimeMs,
+    ttftMs: stats.ttftMs + (timing.ttftMs ?? 0),
+    ttftCount: stats.ttftCount + (timing.ttftMs === null ? 0 : 1),
+    decodeTimeMs: stats.decodeTimeMs + (hasDecodeUsage ? timing.decodeTimeMs : 0),
+    outputTokens: stats.outputTokens + (hasDecodeUsage ? completionTokens : 0),
+    toolTimeMs: stats.toolTimeMs + toolTimeMs,
+  };
+}
+
 export type SessionStatus =
   | "failed"
   | "pending"
@@ -305,6 +361,17 @@ export type ModelUsage = {
   prompt_cache_hit_tokens?: number;
   prompt_cache_miss_tokens?: number;
   total_reqs?: number;
+};
+
+export type SessionStats = {
+  turns: number;
+  steps: number;
+  llmTimeMs: number;
+  decodeTimeMs: number;
+  ttftMs: number;
+  ttftCount: number;
+  toolTimeMs: number;
+  outputTokens: number;
 };
 
 export type SessionProcessEntry = {
@@ -338,6 +405,7 @@ export type SessionEntry = {
   failReason: string | null;
   usage: ModelUsage | null;
   usagePerModel: Record<string, ModelUsage> | null;
+  stats?: SessionStats;
   activeTokens: number;
   createTime: string;
   updateTime: string;
@@ -836,10 +904,7 @@ export class SessionManager {
     sessionId?: string,
     debug?: ChatCompletionDebugOptions,
     streamAssistant = false
-  ): Promise<{
-    choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
-    usage?: ModelUsage | null;
-  }> {
+  ): Promise<CompletionResponse> {
     const requestId = crypto.randomUUID();
     const signal = options?.signal as AbortSignal | undefined;
     for (let retryCount = 0; ; retryCount += 1) {
@@ -887,13 +952,12 @@ export class SessionManager {
     debug: ChatCompletionDebugOptions | undefined,
     requestId: string,
     streamAssistant: boolean
-  ): Promise<{
-    choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
-    usage?: ModelUsage | null;
-  }> {
+  ): Promise<CompletionResponse> {
     const startedAt = new Date().toISOString();
     const startedAtMs = Date.now();
     let estimatedTokens = 0;
+    let firstTokenAtMs: number | undefined;
+    let completedAtMs = startedAtMs;
     const outerSignal = options?.signal as AbortSignal | undefined;
     this.throwIfAborted(outerSignal);
     const attempt = new LlmStreamAttempt(outerSignal);
@@ -962,9 +1026,13 @@ export class SessionManager {
         request: streamRequest,
         response,
       });
-      return response as {
-        choices?: Array<{ message?: Record<string, unknown>; finish_reason?: string | null }>;
-        usage?: ModelUsage | null;
+      return {
+        ...(response as Omit<CompletionResponse, "timing">),
+        timing: {
+          llmTimeMs: Math.max(0, Date.now() - startedAtMs),
+          ttftMs: null,
+          decodeTimeMs: 0,
+        },
       };
     }
 
@@ -1002,6 +1070,7 @@ export class SessionManager {
       }
       const tokens = this.estimateStreamTokens(value);
       estimatedTokens += tokens;
+      if (tokens > 0 && firstTokenAtMs === undefined) firstTokenAtMs = Date.now();
       if (source === "content") contentTokens += tokens;
       if (source) {
         previewText += value;
@@ -1137,6 +1206,7 @@ export class SessionManager {
     } finally {
       attempt.dispose(!succeeded);
       clearTimeout(snapshotTimer);
+      completedAtMs = Date.now();
       const finalContent = succeeded && streamAssistant && lastSnapshotAt !== undefined ? content : undefined;
       this.emitLlmStreamProgress(requestId, startedAt, estimatedTokens, "end", sessionId, undefined, finalContent);
     }
@@ -1159,6 +1229,11 @@ export class SessionManager {
     const finalResponse = {
       choices: [{ message, finish_reason: finishReason }],
       usage,
+      timing: {
+        llmTimeMs: Math.max(0, completedAtMs - startedAtMs),
+        ttftMs: firstTokenAtMs === undefined ? null : Math.max(0, firstTokenAtMs - startedAtMs),
+        decodeTimeMs: firstTokenAtMs === undefined ? 0 : Math.max(0, completedAtMs - firstTokenAtMs),
+      },
     };
     this.logChatCompletionDebug(debug, {
       timestamp: new Date().toISOString(),
@@ -1860,6 +1935,10 @@ ${agentInstructions}
     if (queued)
       Object.assign(message, { id: queued.id, createTime: queued.submittedAt, updateTime: queued.submittedAt });
     this.appendSessionMessage(sessionId, message);
+    this.updateSessionEntry(sessionId, (entry) => ({
+      ...entry,
+      stats: { ...(entry.stats ?? emptySessionStats()), turns: (entry.stats?.turns ?? 0) + 1 },
+    }));
     if (queued) {
       queue.remove(queued.id);
       this.onUserMessage?.(message);
@@ -1980,6 +2059,7 @@ ${agentInstructions}
       failReason: null,
       usage: null,
       usagePerModel: null,
+      stats: emptySessionStats(),
       activeTokens: 0,
       createTime: now,
       updateTime: now,
@@ -2251,6 +2331,7 @@ ${agentInstructions}
       let toolCalls: unknown[] | null = null;
 
       for (let iteration = 0; iteration < maxIterations; iteration++) {
+        let iterationToolTimeMs = 0;
         if (this.isInterrupted(sessionId)) {
           return;
         }
@@ -2284,6 +2365,7 @@ ${agentInstructions}
             permissionOverrides: permissionPrompt?.permissions,
             messagePermissions: plan.permissions,
           });
+          iterationToolTimeMs += toolAppendResult.toolTimeMs;
           await this.appendDeferredPermissionPrompt(sessionId, permissionPrompt, sessionController);
           // Permission replies are one-shot: do not reuse decisions or append the deferred user prompt again on later tool-call batches.
           permissionPrompt = undefined;
@@ -2367,6 +2449,7 @@ ${agentInstructions}
               toolCalls,
               usage: accumulateUsage(entry.usage, responseUsage),
               usagePerModel: accumulateUsagePerModel(entry.usagePerModel, model, responseUsage),
+              stats: addCompletionStats(entry.stats, response.timing, responseUsage, iterationToolTimeMs),
               activeTokens: getTotalTokens(responseUsage),
               status: "ask_permission",
               failReason: null,
@@ -2378,6 +2461,7 @@ ${agentInstructions}
           const toolAppendResult = await this.appendToolMessages(sessionId, toolCalls, {
             messagePermissions: permissionPlan?.permissions,
           });
+          iterationToolTimeMs += toolAppendResult.toolTimeMs;
           waitingForUser = toolAppendResult.waitingForUser;
         }
 
@@ -2393,6 +2477,7 @@ ${agentInstructions}
           toolCalls,
           usage: accumulateUsage(entry.usage, responseUsage),
           usagePerModel: accumulateUsagePerModel(entry.usagePerModel, model, responseUsage),
+          stats: addCompletionStats(entry.stats, response.timing, responseUsage, iterationToolTimeMs),
           activeTokens: getTotalTokens(responseUsage),
           status: refusal
             ? "failed"
@@ -3397,6 +3482,7 @@ ${agentInstructions}
       failReason: null,
       usage: null,
       usagePerModel: null,
+      stats: emptySessionStats(),
       activeTokens: source.activeTokens,
       createTime: now,
       updateTime: now,
@@ -4437,7 +4523,7 @@ ${agentInstructions}
       permissionOverrides?: UserToolPermission[];
       messagePermissions?: MessageToolPermission[];
     } = {}
-  ): Promise<{ waitingForUser: boolean }> {
+  ): Promise<{ waitingForUser: boolean; toolTimeMs: number }> {
     const loadedSkillNames = new Set<string>();
     const hooks: ToolExecutionHooks = {
       signal: this.runtimes.get(sessionId)?.controller?.signal,
@@ -4457,18 +4543,27 @@ ${agentInstructions}
       .map((toolCall) => parseToolCallForPermissions(toolCall))
       .filter((toolCall): toolCall is PermissionToolCall => Boolean(toolCall));
     let waitingForUser = false;
+    let toolTimeMs = 0;
     const followUpMessages: SessionMessage[] = [];
     for (const toolCall of parsedToolCalls) {
       if (hooks.shouldStop?.()) break;
       const blockedResult = buildPermissionToolExecution(toolCall, options);
       if (!blockedResult) this.onToolStart?.(toolCall.id, sessionId);
-      const executions = blockedResult
-        ? [blockedResult]
-        : await this.toolExecutor.executeToolCalls(sessionId, [toolCall], {
+      let executions: ToolCallExecution[];
+      if (blockedResult) {
+        executions = [blockedResult];
+      } else {
+        const startedAt = Date.now();
+        try {
+          executions = await this.toolExecutor.executeToolCalls(sessionId, [toolCall], {
             ...hooks,
             onProcessStart: (pid, command) => this.addSessionProcess(sessionId, pid, command, toolCall),
           });
-      if (this.isInterrupted(sessionId)) return { waitingForUser: false };
+        } finally {
+          toolTimeMs += Math.max(0, Date.now() - startedAt);
+        }
+      }
+      if (this.isInterrupted(sessionId)) return { waitingForUser: false, toolTimeMs };
 
       // Publish each result before starting the next command so Process Output can retain it.
       for (const execution of executions) {
@@ -4494,7 +4589,7 @@ ${agentInstructions}
     for (const followUpMessage of followUpMessages) {
       this.appendSessionMessage(sessionId, followUpMessage);
     }
-    return { waitingForUser };
+    return { waitingForUser, toolTimeMs };
   }
 
   private cloneUserPromptForMeta(prompt: UserPromptContent): UserPromptContent {
@@ -4930,6 +5025,7 @@ ${agentInstructions}
       failReason: typeof value.failReason === "string" ? value.failReason : null,
       usage: (value.usage as ModelUsage) ?? null,
       usagePerModel: this.normalizeUsagePerModel(value),
+      stats: this.normalizeSessionStats(value.stats),
       activeTokens: typeof value.activeTokens === "number" ? value.activeTokens : 0,
       createTime: typeof value.createTime === "string" ? value.createTime : new Date().toISOString(),
       updateTime: typeof value.updateTime === "string" ? value.updateTime : new Date().toISOString(),
@@ -4998,6 +5094,24 @@ ${agentInstructions}
       usagePerModel[model] = usage as ModelUsage;
     }
     return usagePerModel;
+  }
+
+  private normalizeSessionStats(value: unknown): SessionStats {
+    const source = isUsageRecord(value) ? value : {};
+    const numberOrZero = (key: keyof SessionStats): number => {
+      const candidate = source[key];
+      return typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : 0;
+    };
+    return {
+      turns: numberOrZero("turns"),
+      steps: numberOrZero("steps"),
+      llmTimeMs: numberOrZero("llmTimeMs"),
+      decodeTimeMs: numberOrZero("decodeTimeMs"),
+      ttftMs: numberOrZero("ttftMs"),
+      ttftCount: numberOrZero("ttftCount"),
+      toolTimeMs: numberOrZero("toolTimeMs"),
+      outputTokens: numberOrZero("outputTokens"),
+    };
   }
 
   private deserializeProcesses(value: unknown): Map<string, SessionProcessEntry> | null {

@@ -151,6 +151,7 @@ deepcode -x -p "总结这个项目" --json
 | `/init` | 为当前项目生成 `AGENTS.md` 指令文件 |
 | `/skills` | 查看可用 Agent Skills |
 | `/mcp` | 查看 MCP 服务状态和可用工具 |
+| `/status` | 查看会话统计和 Token 使用情况 |
 | `/undo` | 将代码和/或对话恢复到之前的状态 |
 | `/raw` | 打开显示模式菜单，或在命令后指定 `lite`、`normal` 或 `raw-scrollback` |
 | `/exit` | 退出 Deep Code |

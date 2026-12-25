@@ -80,6 +80,7 @@ const EPILOG = [
   "  /continue        Continue the active conversation, or resume one if empty",
   "  /undo            Restore code and/or conversation to a previous point",
   "  /mcp             Show MCP server status and available tools",
+  "  /status          Show session statistics and token usage",
   "  /raw             Toggle display mode for viewing or collapsing reasoning content",
   "  /exit            Quit",
   "  ctrl+d twice     Quit",

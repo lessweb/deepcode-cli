@@ -89,6 +89,7 @@ export type {
   UserPromptContent,
   SkillInfo,
   ModelUsage,
+  SessionStats,
   SessionProcessEntry,
   BashTimeoutAdjustment,
   LlmStreamProgress,

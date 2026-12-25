@@ -86,6 +86,7 @@ Skills are discovered from these locations, in priority order:
 | `/init`          | Initialize an AGENTS.md file (LLM project instructions) |
 | `/skills`        | List available skills                                   |
 | `/mcp`           | View MCP server status and available tools              |
+| `/status`        | Show session statistics and token usage                 |
 | `/undo`          | Restore code and/or conversation to a previous point    |
 | `/exit`          | Quit (also `Ctrl+D` twice)                              |
 
