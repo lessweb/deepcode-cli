@@ -198,6 +198,31 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
         );
       },
       createPanel: () => this.createTrajectoryPanel(),
+      sessionAction: async (action, sessionId) => {
+        try {
+          if (action === "copySessionId") {
+            await vscode.env.clipboard.writeText(sessionId);
+            return;
+          }
+          const logPath = this.sessionManager.getSessionMessagesPath(sessionId);
+          if (action === "copyLogPath") {
+            await vscode.env.clipboard.writeText(logPath);
+            return;
+          }
+          if (!fs.existsSync(logPath)) {
+            void vscode.window.showWarningMessage("Session log not found.");
+            return;
+          }
+          await this.openFileInEditor(logPath, 1);
+        } catch {
+          const errors = {
+            copySessionId: "Could not copy the session ID.",
+            copyLogPath: "Could not copy the session log path.",
+            openLog: "Could not open the session log.",
+          };
+          void vscode.window.showErrorMessage(errors[action]);
+        }
+      },
       send: (panel, snapshot, progress) => {
         const webview = (panel as vscode.WebviewPanel).webview;
         if (this.trajectorySnapshots.get(panel) === snapshot) {

@@ -203,6 +203,7 @@ test("panel navigation stays within the chat tree and selects only the matching 
   const controller = new TrajectoryController({
     createPanel: () => panel,
     activeSessionId: () => session.id,
+    sessionAction: () => assert.fail("Unexpected session action"),
     readSnapshot: (id) => buildTrajectory(tree.find((entry) => entry.id === id) ?? session, [], tree, session.id),
     send: (_, snapshot, progress) => sent.push([snapshot.sessionId, progress?.requestId]),
   });
@@ -235,6 +236,44 @@ test("panel navigation stays within the chat tree and selects only the matching 
   controller.dispose();
 });
 
+test("session actions only target the displayed agent while its chat remains active", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const panel = new FakePanel();
+  const tree = [session, reviewer];
+  let activeId: string | null = session.id;
+  const actions: string[][] = [];
+  const controller = new TrajectoryController({
+    createPanel: () => panel,
+    activeSessionId: () => activeId,
+    readSnapshot: (id) => buildTrajectory(tree.find((entry) => entry.id === id) ?? session, [], tree, session.id),
+    send: () => {},
+    sessionAction: (action, id) => actions.push([action, id]),
+  });
+  const invoke = (action: string, sessionId: string) =>
+    panel.receive({ type: "trajectorySessionAction", action, sessionId });
+  controller.open();
+  panel.receive({ type: "trajectoryReady" });
+  invoke("openLog", session.id);
+  t.mock.timers.tick(100);
+  invoke("copyLogPath", session.id);
+  invoke("unknown", session.id);
+  invoke("openLog", reviewer.id);
+  panel.receive({ type: "trajectorySelect", sessionId: reviewer.id });
+  invoke("openLog", session.id);
+  t.mock.timers.tick(100);
+  invoke("copySessionId", reviewer.id);
+  invoke("openLog", reviewer.id);
+  invoke("copyLogPath", session.id);
+  activeId = null;
+  invoke("copySessionId", reviewer.id);
+  assert.deepEqual(actions, [
+    ["copyLogPath", session.id],
+    ["copySessionId", reviewer.id],
+    ["openLog", reviewer.id],
+  ]);
+  controller.dispose();
+});
+
 function setup() {
   const panels: FakePanel[] = [];
   const sent: Array<{ snapshot: TrajectorySnapshot; progress: unknown }> = [];
@@ -247,6 +286,7 @@ function setup() {
       return panel;
     },
     activeSessionId: () => current?.id ?? null,
+    sessionAction: () => assert.fail("Unexpected session action"),
     readSnapshot: () => {
       reads++;
       return buildTrajectory(current, []);

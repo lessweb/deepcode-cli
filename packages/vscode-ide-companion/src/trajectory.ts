@@ -198,6 +198,7 @@ interface TrajectoryControllerDeps {
   createPanel: () => TrajectoryPanel;
   readSnapshot: (selectedId?: string) => TrajectorySnapshot;
   activeSessionId: () => string | null;
+  sessionAction: (action: "copyLogPath" | "copySessionId" | "openLog", sessionId: string) => void;
   send: (panel: TrajectoryPanel, snapshot: TrajectorySnapshot, progress: LlmStreamProgress | null) => void;
 }
 
@@ -239,6 +240,20 @@ export class TrajectoryController {
     panel.webview.onDidReceiveMessage((message) => {
       if (this.panel !== panel) return;
       const msg = object(message);
+      if (msg.type === "trajectorySessionAction") {
+        const sessionId = this.snapshot?.sessionId;
+        // Selection and chat changes can precede the next scheduled snapshot.
+        if (
+          sessionId &&
+          sessionId === msg.sessionId &&
+          sessionId === this.selectedId &&
+          this.chatId === this.deps.activeSessionId() &&
+          (msg.action === "copyLogPath" || msg.action === "copySessionId" || msg.action === "openLog")
+        ) {
+          this.deps.sessionAction(msg.action, sessionId);
+        }
+        return;
+      }
       if (msg.type === "trajectoryReady") this.ready = true;
       else if (msg.type === "trajectorySelect" && this.snapshot?.agents?.some((agent) => agent.id === msg.sessionId)) {
         this.selectedId = string(msg.sessionId);

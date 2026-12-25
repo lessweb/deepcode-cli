@@ -89,8 +89,60 @@ header {
   gap: 12px;
 }
 .heading {
+  position: relative;
+  min-height: 28px;
+  padding-right: 36px;
   flex-wrap: wrap;
   gap: 8px;
+}
+.session-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+#sessionActions svg {
+  fill: currentColor;
+  stroke: none;
+}
+#sessionActions[aria-expanded="true"] {
+  background: var(--vscode-toolbar-activeBackground, #8883);
+}
+#sessionActions[aria-expanded="true"]::after {
+  visibility: hidden;
+}
+#sessionMenu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 6;
+  width: max-content;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 60px);
+  overflow: auto;
+  padding: 4px;
+  color: var(--vscode-menu-foreground, var(--vscode-editor-foreground, #ddd));
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background, #252526));
+  border: 1px solid var(--vscode-menu-border, var(--border));
+  border-radius: 8px;
+  box-shadow: 0 4px 14px var(--vscode-widget-shadow, #0003);
+}
+#sessionMenu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+#sessionMenu button:hover,
+#sessionMenu button:focus-visible {
+  background: var(--vscode-menu-selectionBackground, #8883);
+  color: var(--vscode-menu-selectionForeground, inherit);
+}
+#sessionMenu [role="separator"] {
+  margin: 4px 8px;
+  border-top: 1px solid var(--vscode-menu-separatorBackground, var(--border));
 }
 h1 {
   font-size: 16px;
@@ -425,7 +477,9 @@ aside {
   height: 28px;
   padding: 5px;
 }
-.icon-button svg {
+.icon-button svg,
+#sessionMenu svg {
+  flex-shrink: 0;
   width: 16px;
   height: 16px;
   fill: none;

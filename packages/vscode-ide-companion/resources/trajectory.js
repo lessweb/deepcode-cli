@@ -32,6 +32,51 @@
   let parentJump;
   let agentKey;
 
+  const sessionActions = $("sessionActions");
+  const sessionMenu = $("sessionMenu");
+  const menuItems = Array.from(sessionMenu.querySelectorAll("button"));
+  function closeSessionMenu(restoreFocus = false) {
+    if (sessionMenu.hidden) return;
+    sessionMenu.hidden = true;
+    sessionActions.setAttribute("aria-expanded", "false");
+    if (restoreFocus) sessionActions.focus();
+  }
+  function openSessionMenu(index = 0) {
+    sessionMenu.hidden = false;
+    sessionActions.setAttribute("aria-expanded", "true");
+    menuItems.at(index).focus();
+  }
+  sessionActions.addEventListener("click", () => {
+    if (sessionMenu.hidden) openSessionMenu();
+    else closeSessionMenu();
+  });
+  sessionActions.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    openSessionMenu(event.key === "ArrowUp" ? -1 : 0);
+  });
+  sessionMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      closeSessionMenu(true);
+      return;
+    }
+    const index = menuItems.indexOf(document.activeElement);
+    const next = { ArrowDown: (index + 1) % menuItems.length, ArrowUp: index - 1, Home: 0, End: -1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    menuItems.at(next).focus();
+  });
+  for (const item of menuItems) {
+    item.addEventListener("click", () => {
+      closeSessionMenu(true);
+      vscode.postMessage({ type: "trajectorySessionAction", action: item.dataset.action, sessionId: state.sessionId });
+    });
+  }
+  document.addEventListener("pointerdown", (event) => {
+    if (!sessionActions.parentElement.contains(event.target)) closeSessionMenu();
+  });
+  window.addEventListener("blur", () => closeSessionMenu());
+
   function switchAgent(sessionId, locateChild) {
     parentJump = locateChild ? { sessionId, childId: locateChild } : null;
     vscode.postMessage({ type: "trajectorySelect", sessionId });
@@ -412,7 +457,13 @@
   $("fullscreen").addEventListener("click", () => setFullscreen(!state.fullscreen));
   $("closeDetails").addEventListener("click", closeDetails);
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !state.selected) return;
+    if (event.key !== "Escape") return;
+    if (!sessionMenu.hidden) {
+      event.preventDefault();
+      closeSessionMenu(true);
+      return;
+    }
+    if (!state.selected) return;
     event.preventDefault();
     if (state.fullscreen) setFullscreen(false);
     else closeDetails();
@@ -529,6 +580,8 @@
     const previous = changed && positions.get(data.sessionId);
     const oldTurns = new Set(state.records.map((record) => record.turnId));
     if (changed) {
+      closeSessionMenu();
+      sessionActions.disabled = !data.sessionId;
       resetEditor();
       if (state.sessionId)
         positions.set(state.sessionId, {

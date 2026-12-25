@@ -3933,7 +3933,7 @@ ${agentInstructions}
     }
   }
 
-  private getSessionMessagesPath(sessionId: string): string {
+  getSessionMessagesPath(sessionId: string): string {
     const { projectDir } = this.getProjectStorage();
     return path.join(projectDir, `${sessionId}.jsonl`);
   }

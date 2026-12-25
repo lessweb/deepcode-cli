@@ -15,6 +15,49 @@
       <div class="heading">
         <h1 id="sessionTitle">Trajectory</h1>
         <span id="sessionStatus" class="badge"></span><span id="usage" class="muted"></span>
+        <div class="session-actions">
+          <button
+            id="sessionActions"
+            class="icon-button"
+            aria-label="Session actions"
+            data-tooltip="Session actions"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="sessionMenu"
+            disabled
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g fill="currentColor" stroke="none">
+                <circle cx="5" cy="12" r="1.5" />
+                <circle cx="12" cy="12" r="1.5" />
+                <circle cx="19" cy="12" r="1.5" />
+              </g>
+            </svg>
+          </button>
+          <div id="sessionMenu" role="menu" aria-labelledby="sessionActions" hidden>
+            <button role="menuitem" tabindex="-1" data-action="copyLogPath">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8" y="8" width="12" height="13" rx="2" />
+                <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+              </svg>
+              Copy session log path
+            </button>
+            <button role="menuitem" tabindex="-1" data-action="copySessionId">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8" y="8" width="12" height="13" rx="2" />
+                <path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" />
+              </svg>
+              Copy Session ID
+            </button>
+            <div role="separator"></div>
+            <button role="menuitem" tabindex="-1" data-action="openLog">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 20 20 4M7 4h13v13" />
+              </svg>
+              Open in VS Code
+            </button>
+          </div>
+        </div>
       </div>
       <div class="toolbar" role="toolbar" aria-label="Trajectory controls">
         <select id="agent" aria-label="Switch agent" hidden></select>
