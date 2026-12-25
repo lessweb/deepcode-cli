@@ -285,6 +285,25 @@ function getTotalTokens(usage: ModelUsage | null | undefined): number {
   return typeof totalTokens === "number" ? totalTokens : 0;
 }
 
+function getCompletionTokens(usage: ModelUsage | null | undefined): number {
+  return typeof usage?.completion_tokens === "number" && Number.isFinite(usage.completion_tokens)
+    ? Math.max(0, usage.completion_tokens)
+    : 0;
+}
+
+function emptySessionStats(): SessionStats {
+  return {
+    turns: 0,
+    steps: 0,
+    llmTimeMs: 0,
+    decodeTimeMs: 0,
+    ttftMs: 0,
+    ttftCount: 0,
+    toolTimeMs: 0,
+    outputTokens: 0,
+  };
+}
+
 export type SessionStatus =
   | "failed"
   | "pending"
@@ -305,6 +324,17 @@ export type ModelUsage = {
   prompt_cache_hit_tokens?: number;
   prompt_cache_miss_tokens?: number;
   total_reqs?: number;
+};
+
+export type SessionStats = {
+  turns: number;
+  steps: number;
+  llmTimeMs: number;
+  decodeTimeMs: number;
+  ttftMs: number;
+  ttftCount: number;
+  toolTimeMs: number;
+  outputTokens: number;
 };
 
 export type SessionProcessEntry = {
@@ -338,6 +368,7 @@ export type SessionEntry = {
   failReason: string | null;
   usage: ModelUsage | null;
   usagePerModel: Record<string, ModelUsage> | null;
+  stats?: SessionStats;
   activeTokens: number;
   createTime: string;
   updateTime: string;
@@ -566,6 +597,7 @@ export class SessionManager {
   private readonly writeFile?: SessionManagerOptions["writeFile"];
   private readonly messageConverter: OpenAIMessageConverter;
   private readonly deepSeekFiles = new DeepSeekFileStore();
+  private readonly activeRequestStats = new Map<string, { startedAtMs: number; firstTokenAtMs?: number }>();
 
   constructor(options: SessionManagerOptions) {
     this.worktrees = new Worktrees(options.projectRoot);
@@ -710,6 +742,35 @@ export class SessionManager {
     previewText?: string,
     streamingContent?: string
   ): void {
+    const now = Date.now();
+    if (phase === "start") {
+      this.activeRequestStats.set(requestId, { startedAtMs: now });
+    } else {
+      const requestStats = this.activeRequestStats.get(requestId);
+      if (requestStats && requestStats.firstTokenAtMs === undefined && estimatedTokens > 0) {
+        requestStats.firstTokenAtMs = now;
+      }
+      if (phase === "end" && requestStats) {
+        this.activeRequestStats.delete(requestId);
+        if (sessionId) {
+          const llmTimeMs = Math.max(0, now - requestStats.startedAtMs);
+          const ttftMs =
+            requestStats.firstTokenAtMs === undefined
+              ? null
+              : Math.max(0, requestStats.firstTokenAtMs - requestStats.startedAtMs);
+          const decodeTimeMs =
+            requestStats.firstTokenAtMs === undefined ? 0 : Math.max(0, now - requestStats.firstTokenAtMs);
+          this.updateSessionStats(sessionId, (stats) => ({
+            ...stats,
+            llmTimeMs: stats.llmTimeMs + llmTimeMs,
+            decodeTimeMs: stats.decodeTimeMs + decodeTimeMs,
+            ttftMs: stats.ttftMs + (ttftMs ?? 0),
+            ttftCount: stats.ttftCount + (ttftMs === null ? 0 : 1),
+            steps: stats.steps + 1,
+          }));
+        }
+      }
+    }
     this.onLlmStreamProgress?.({
       requestId,
       sessionId,
@@ -720,6 +781,10 @@ export class SessionManager {
       streamingContent,
       phase,
     });
+  }
+
+  private updateSessionStats(sessionId: string, update: (stats: SessionStats) => SessionStats): void {
+    this.updateSessionEntry(sessionId, (entry) => ({ ...entry, stats: update(entry.stats ?? emptySessionStats()) }));
   }
 
   private isAbortLikeError(error: unknown): boolean {
@@ -1860,6 +1925,7 @@ ${agentInstructions}
     if (queued)
       Object.assign(message, { id: queued.id, createTime: queued.submittedAt, updateTime: queued.submittedAt });
     this.appendSessionMessage(sessionId, message);
+    this.updateSessionStats(sessionId, (stats) => ({ ...stats, turns: stats.turns + 1 }));
     if (queued) {
       queue.remove(queued.id);
       this.onUserMessage?.(message);
@@ -1980,6 +2046,7 @@ ${agentInstructions}
       failReason: null,
       usage: null,
       usagePerModel: null,
+      stats: emptySessionStats(),
       activeTokens: 0,
       createTime: now,
       updateTime: now,
@@ -2357,6 +2424,13 @@ ${agentInstructions}
 
         let waitingForUser = false;
         const responseUsage = response.usage ?? null;
+        const completionTokens = getCompletionTokens(responseUsage);
+        if (completionTokens > 0) {
+          this.updateSessionStats(sessionId, (stats) => ({
+            ...stats,
+            outputTokens: stats.outputTokens + completionTokens,
+          }));
+        }
         if (toolCalls) {
           if (permissionPlan?.askPermissions.length) {
             this.updateSessionEntry(sessionId, (entry) => ({
@@ -3397,6 +3471,7 @@ ${agentInstructions}
       failReason: null,
       usage: null,
       usagePerModel: null,
+      stats: emptySessionStats(),
       activeTokens: source.activeTokens,
       createTime: now,
       updateTime: now,
@@ -4464,10 +4539,20 @@ ${agentInstructions}
       if (!blockedResult) this.onToolStart?.(toolCall.id, sessionId);
       const executions = blockedResult
         ? [blockedResult]
-        : await this.toolExecutor.executeToolCalls(sessionId, [toolCall], {
-            ...hooks,
-            onProcessStart: (pid, command) => this.addSessionProcess(sessionId, pid, command, toolCall),
-          });
+        : await (async () => {
+            const startedAt = Date.now();
+            try {
+              return await this.toolExecutor.executeToolCalls(sessionId, [toolCall], {
+                ...hooks,
+                onProcessStart: (pid, command) => this.addSessionProcess(sessionId, pid, command, toolCall),
+              });
+            } finally {
+              this.updateSessionStats(sessionId, (stats) => ({
+                ...stats,
+                toolTimeMs: stats.toolTimeMs + Math.max(0, Date.now() - startedAt),
+              }));
+            }
+          })();
       if (this.isInterrupted(sessionId)) return { waitingForUser: false };
 
       // Publish each result before starting the next command so Process Output can retain it.
@@ -4930,6 +5015,7 @@ ${agentInstructions}
       failReason: typeof value.failReason === "string" ? value.failReason : null,
       usage: (value.usage as ModelUsage) ?? null,
       usagePerModel: this.normalizeUsagePerModel(value),
+      stats: this.normalizeSessionStats(value.stats),
       activeTokens: typeof value.activeTokens === "number" ? value.activeTokens : 0,
       createTime: typeof value.createTime === "string" ? value.createTime : new Date().toISOString(),
       updateTime: typeof value.updateTime === "string" ? value.updateTime : new Date().toISOString(),
@@ -4998,6 +5084,24 @@ ${agentInstructions}
       usagePerModel[model] = usage as ModelUsage;
     }
     return usagePerModel;
+  }
+
+  private normalizeSessionStats(value: unknown): SessionStats {
+    const source = isUsageRecord(value) ? value : {};
+    const numberOrZero = (key: keyof SessionStats): number => {
+      const candidate = source[key];
+      return typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 ? candidate : 0;
+    };
+    return {
+      turns: numberOrZero("turns"),
+      steps: numberOrZero("steps"),
+      llmTimeMs: numberOrZero("llmTimeMs"),
+      decodeTimeMs: numberOrZero("decodeTimeMs"),
+      ttftMs: numberOrZero("ttftMs"),
+      ttftCount: numberOrZero("ttftCount"),
+      toolTimeMs: numberOrZero("toolTimeMs"),
+      outputTokens: numberOrZero("outputTokens"),
+    };
   }
 
   private deserializeProcesses(value: unknown): Map<string, SessionProcessEntry> | null {

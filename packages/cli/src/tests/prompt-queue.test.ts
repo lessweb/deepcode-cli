@@ -286,7 +286,7 @@ test("busy commands are exactly the supported whitelist; forbidden direct input 
     BUILTIN_SLASH_COMMANDS.filter((command) => isBusyCommandAllowed(command.kind))
       .map((c) => c.kind)
       .sort(),
-    ["copy", "exit", "experimental", "mcp", "model", "permissions", "raw", "skills", "subagents", "undo"]
+    ["copy", "exit", "experimental", "mcp", "model", "permissions", "raw", "skills", "status", "subagents", "undo"]
   );
   const h = await input(t);
   for (const command of ["/new", "/continue", "/plan do something", "/compact"]) {

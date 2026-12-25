@@ -44,6 +44,7 @@ export { SessionList, formatSessionTitle, filterSessions, formatSessionStatus } 
 export { ThemedGradient } from "./views/ThemedGradient";
 export { UpdatePrompt, type UpdatePromptChoice } from "./views/UpdatePrompt";
 export { WelcomeScreen, formatHomeRelativePath, buildWelcomeTips } from "./views/WelcomeScreen";
+export { StatusPanel, type StatusActivity, type StatusPanelProps, type StatusUsage } from "./views/StatusPanel";
 export {
   findPendingAskUserQuestion,
   formatAskUserQuestionAnswers,

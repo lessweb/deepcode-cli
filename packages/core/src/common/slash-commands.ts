@@ -18,6 +18,7 @@ export type SlashCommandKind =
   | "copy"
   | "undo"
   | "mcp"
+  | "status"
   | "raw"
   | "exit";
 
@@ -126,6 +127,12 @@ export const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
     name: "mcp",
     label: "/mcp",
     description: "Show MCP server status and available tools",
+  },
+  {
+    kind: "status",
+    name: "status",
+    label: "/status",
+    description: "Show session status and usage",
   },
   {
     kind: "raw",

@@ -19,6 +19,7 @@ import { findExpandedThinkingId } from "../core/thinking-state";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { AskUserQuestionPrompt } from "./AskUserQuestionPrompt";
 import { McpStatusList } from "./McpStatusList";
+import { StatusPanel } from "./StatusPanel";
 import { buildProcessOutputItems } from "../core/process-output";
 import { ProcessStdoutView } from "./ProcessStdoutView";
 import {
@@ -73,7 +74,7 @@ import { writeRawMode } from "../../common/cli-config";
 import { StaticMessageHistory } from "../components/StaticMessageHistory";
 import { isSshSession } from "../../utils/ssh";
 
-type View = "chat" | "session-list" | "agent-list" | "worktree-list" | "undo" | "mcp-status";
+type View = "chat" | "session-list" | "agent-list" | "worktree-list" | "undo" | "mcp-status" | "status";
 
 type AppProps = {
   projectRoot: string;
@@ -548,7 +549,10 @@ function App({
         return;
       }
       setCommandNotice(null);
-      if (missingWorktree && !["copy", "new", "resume", "subagents", "worktree"].includes(submission.command ?? "")) {
+      if (
+        missingWorktree &&
+        !["copy", "new", "resume", "subagents", "worktree", "status"].includes(submission.command ?? "")
+      ) {
         setErrorLine("Cannot run commands in a missing worktree.");
         return;
       }
@@ -691,6 +695,12 @@ function App({
         setPromptDraft(submission.savedDraft ?? null);
         setMcpStatuses(sessionManager.getMcpStatus());
         navigateToSubView("mcp-status");
+        return;
+      }
+      if (submission.command === "status") {
+        setPromptDraft(submission.savedDraft ?? null);
+        setErrorLine(null);
+        setView("status");
         return;
       }
 
@@ -1484,6 +1494,23 @@ function App({
   );
 
   const canInterrupt = busy || activeStatus === "waiting_for_agent";
+  const currentSession = activeSessionId ? sessionManager.getSession(activeSessionId) : null;
+  const currentStats = currentSession?.stats;
+  const promptTokens =
+    typeof currentSession?.usage?.prompt_tokens === "number" ? currentSession.usage.prompt_tokens : 0;
+  const cachedInputTokens =
+    typeof currentSession?.usage?.prompt_cache_hit_tokens === "number"
+      ? currentSession.usage.prompt_cache_hit_tokens
+      : typeof currentSession?.usage?.prompt_tokens_details?.cached_tokens === "number"
+        ? currentSession.usage.prompt_tokens_details.cached_tokens
+        : 0;
+  const statusUsage = currentSession?.usage
+    ? {
+        promptTokens: Math.max(0, promptTokens - cachedInputTokens),
+        cachedInputTokens: Math.max(0, cachedInputTokens),
+        outputTokens: Math.max(0, currentSession.usage.completion_tokens ?? 0),
+      }
+    : undefined;
   const chatControls = (
     <Box ref={controlsRef} flexDirection="column" width={screenWidth}>
       {view === "chat" &&
@@ -1576,6 +1603,17 @@ function App({
             const latest = resolveCurrentSettings(projectRoot, settingsFile);
             void sessionManager.reconnectMcpServer(name, latest.mcpServers?.[name]);
           }}
+        />
+      ) : view === "status" ? (
+        <StatusPanel
+          width={screenWidth}
+          model={resolvedSettings.model}
+          directory={projectRoot}
+          permissions={resolvedSettings.permissions.defaultMode}
+          session={activeSessionId}
+          usage={statusUsage}
+          activity={currentStats}
+          onCancel={() => setView("chat")}
         />
       ) : !missingWorktree &&
         shouldShowQuestionPrompt &&
