@@ -107,6 +107,10 @@ test("status panel renders sections and close hint", async (t) => {
   assert.match(frame, /LLM time\s+1s/);
   assert.match(frame, /Tokens per second \(TPS\)\s+40 tok\/s/);
   assert.match(frame, /Token usage/);
-  assert.match(frame, /120 tok/);
+  assert.match(frame, /Token usage\s+120/);
+  assert.match(frame, /Uncached input\s+40/);
+  assert.match(frame, /Cached input\s+60/);
+  assert.match(frame, /Output\s+20/);
+  assert.match(frame, /40 tok\/s/);
   assert.match(frame, /Esc to close/);
 });

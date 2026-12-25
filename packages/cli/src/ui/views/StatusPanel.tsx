@@ -27,8 +27,8 @@ function formatNumber(value: number | undefined): string {
   return typeof value === "number" && Number.isFinite(value) ? new Intl.NumberFormat("en-US").format(value) : "0";
 }
 
-function formatTokens(value: number | undefined): string {
-  return `${formatNumber(value)} tok`;
+function formatTokenCount(value: number | undefined): string {
+  return formatNumber(value);
 }
 
 function formatDuration(value: number | undefined): string {
@@ -139,9 +139,9 @@ function buildUsageRows(usage: StatusUsage | undefined): Array<{ label: string; 
   const cacheHit = input > 0 ? formatPercent(cached / input) : null;
   return [
     ...(cacheHit ? [{ label: "Cache hit", value: cacheHit }] : []),
-    { label: "Uncached input", value: formatTokens(prompt) },
-    ...(cached > 0 ? [{ label: "Cached input", value: formatTokens(cached) }] : []),
-    { label: "Output", value: formatTokens(output) },
+    { label: "Uncached input", value: formatTokenCount(prompt) },
+    ...(cached > 0 ? [{ label: "Cached input", value: formatTokenCount(cached) }] : []),
+    { label: "Output", value: formatTokenCount(output) },
   ];
 }
 
@@ -232,7 +232,7 @@ export const StatusPanel = React.memo(function StatusPanel({
           <Section
             width={panelWidth}
             title="Token usage"
-            titleValue={usageTotal === undefined ? undefined : formatTokens(usageTotal)}
+            titleValue={usageTotal === undefined ? undefined : formatTokenCount(usageTotal)}
             rows={usageRows}
             alignValues
           />
