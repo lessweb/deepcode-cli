@@ -60,6 +60,7 @@ import {
   DEFAULT_FILE_REFRESH_MARGIN_SECONDS,
   DEFAULT_FILES_API_TIMEOUT_MS,
   DEFAULT_MAX_REQUEST_FILES_BYTES,
+  DEFAULT_MAX_SESSION_ENTRIES,
   PERMISSION_SCOPES,
   getDefaultAutoCompactWindow,
   getDefaultContextWindow,
@@ -142,7 +143,6 @@ export type {
   UserToolPermission,
 } from "./common/permissions";
 
-const MAX_SESSION_ENTRIES = 50;
 const MAX_PROJECT_CODE_LENGTH = 64;
 const PROJECT_CODE_HASH_LENGTH = 16;
 const BACKGROUND_FAILURE_LOG_TAIL_CHARS = 4000;
@@ -440,6 +440,7 @@ export type SessionManagerOptions = {
   getResolvedSettingsForRoot?: (root: string) => ReturnType<SessionManagerOptions["getResolvedSettings"]>;
   getResolvedSettings: () => {
     model: string;
+    maxSessionEntries?: number;
     multimodal?: MultimodalMode;
     filesApiEnabled?: boolean;
     filesApiTimeoutMs?: number;
@@ -3445,7 +3446,7 @@ ${agentInstructions}
       const roots = new Set(
         sortedEntries
           .filter((item) => !item.subagent)
-          .slice(0, MAX_SESSION_ENTRIES)
+          .slice(0, this.getResolvedSettings().maxSessionEntries ?? DEFAULT_MAX_SESSION_ENTRIES)
           .map((item) => item.id)
       );
       for (const item of sortedEntries) {

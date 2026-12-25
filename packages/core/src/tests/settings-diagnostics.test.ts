@@ -21,6 +21,22 @@ function fixture(t: TestContext) {
   return { root, home, projectRoot, write, user, project, plus, env: {} };
 }
 
+test("maxSessionEntries uses the first positive integer from project, user or default settings", (t) => {
+  const f = fixture(t);
+  assert.equal(inspectSettings(f).settings?.maxSessionEntries, 50);
+  f.write(f.user, { maxSessionEntries: 80 });
+  f.write(f.project, { maxSessionEntries: 1 });
+  const report = inspectSettings(f);
+  assert.equal(report.settings?.maxSessionEntries, 1);
+  assert.ok(!report.checks.some((check) => check.name === "Unknown configuration field"));
+  for (const maxSessionEntries of [0, -1, 1.5, "10"]) {
+    f.write(f.project, { maxSessionEntries });
+    assert.equal(inspectSettings(f).settings?.maxSessionEntries, 80);
+  }
+  f.write(f.user, { maxSessionEntries: 0 });
+  assert.equal(inspectSettings(f).settings?.maxSessionEntries, 50);
+});
+
 test("DeepSeek search settings default off and trace user/project overrides", (t) => {
   const f = fixture(t);
   let report = inspectSettings(f);

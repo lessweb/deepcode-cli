@@ -132,6 +132,7 @@ export type SubagentSettings = { maxDepth: number; maxActiveSubagents: number };
 export const DEFAULT_SUBAGENT_SETTINGS: SubagentSettings = { maxDepth: 1, maxActiveSubagents: 8 };
 
 export type DeepcodingSettings = {
+  maxSessionEntries?: number;
   subagent?: Partial<SubagentSettings>;
   experimental?: ExperimentalSettings;
   history?: HistorySettings;
@@ -163,6 +164,7 @@ export type DeepcodingSettings = {
 };
 
 export type ResolvedDeepcodingSettings = {
+  maxSessionEntries: number;
   subagent: SubagentSettings;
   experimental: ResolvedExperimentalSettings;
   history: ResolvedHistorySettings;
@@ -206,6 +208,7 @@ export type SettingsTarget = "project" | "user";
 export type SettingsProcessEnv = Record<string, string | undefined>;
 
 const DEFAULT_CONTEXT_WINDOW = 256 * 1024;
+export const DEFAULT_MAX_SESSION_ENTRIES = 50;
 const DEEPSEEK_V4_CONTEXT_WINDOW = 1024 * 1024;
 export const DEFAULT_FILES_API_TIMEOUT_MS = 60_000;
 export const DEFAULT_FILE_EXPIRES_AFTER_SECONDS = 7 * 24 * 60 * 60;
@@ -1095,6 +1098,17 @@ export function resolveSettingsSources(
 
   return {
     env,
+    maxSessionEntries: choose(
+      "maxSessionEntries",
+      [
+        [
+          "project.maxSessionEntries",
+          parseIntegerInRange(projectSettings?.maxSessionEntries, 1, Number.MAX_SAFE_INTEGER),
+        ],
+        ["user.maxSessionEntries", parseIntegerInRange(userSettings?.maxSessionEntries, 1, Number.MAX_SAFE_INTEGER)],
+      ],
+      DEFAULT_MAX_SESSION_ENTRIES
+    ),
     subagent: { maxDepth: limit("maxDepth", 0), maxActiveSubagents: limit("maxActiveSubagents", 1) },
     experimental: { reasoningSummary, reasoningSummaryModel },
     apiKey: trimString(env.API_KEY) || undefined,

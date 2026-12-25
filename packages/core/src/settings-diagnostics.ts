@@ -153,6 +153,7 @@ export function inspectSettings(options: {
     }
     const knownFields = new Set([
       "env",
+      "maxSessionEntries",
       "contextWindow",
       "autoCompactWindow",
       "retainRatio",

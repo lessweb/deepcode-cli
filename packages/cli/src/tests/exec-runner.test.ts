@@ -25,6 +25,7 @@ function createSettings(
 ): ResolvedDeepcodingSettings {
   return {
     env: {},
+    maxSessionEntries: 50,
     subagent: { maxDepth: 1, maxActiveSubagents: 8 },
     experimental: { reasoningSummary: "off", reasoningSummaryModel: "deepseek-flash" },
     history: { persistence: "none", maxBytes: 10485760 },

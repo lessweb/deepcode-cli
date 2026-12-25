@@ -56,6 +56,7 @@ The following are all the top-level fields supported in `settings.json`, along w
 | `enabledSkills`    | object  | Per-skill enable/disable map, keyed by skill name                           |
 | `statusline`       | object  | Status line plugins (see [statusline_en.md](./statusline_en.md))            |
 | `history` | object | Persistence and size limit for user input history |
+| `maxSessionEntries` | number | Maximum number of main sessions to keep per project (default `50`). |
 
 #### `env` Sub-fields
 

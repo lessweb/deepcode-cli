@@ -31,14 +31,14 @@ function fixture(t: TestContext) {
   git(source, "commit", "--allow-empty", "-m", "source");
   git(source, "worktree", "add", "-b", "topic/a", linked);
   git(linked, "commit", "--allow-empty", "-m", "other");
-  function open(root: string) {
+  function open(root: string, settings: { maxSessionEntries?: number } = {}) {
     const client = (dir: string) => () => ({ client: {} as any, model: dir, thinkingEnabled: false });
     const manager = new SessionManager({
       projectRoot: root,
       createOpenAIClient: client(root),
       createOpenAIClientForRoot: client,
       getResolvedSettings: () => ({ model: root }),
-      getResolvedSettingsForRoot: (dir) => ({ model: dir, history: { persistence: "none", maxBytes: 0 } }),
+      getResolvedSettingsForRoot: (dir) => ({ model: dir, history: { persistence: "none", maxBytes: 0 }, ...settings }),
       renderMarkdown: (text) => text,
       onAssistantMessage: () => {},
     });
@@ -195,6 +195,23 @@ test("global retention includes legacy source entries and worktree sessions laun
   const next = await main.createSession({ text: "new from subdirectory" });
   assert.equal(manager.getSession(next)?.worktreePath, linked);
   assert.equal(manager.getSession(next)?.workingDirectory, nested);
+});
+
+test("a lower session limit is applied only on the next insertion across worktrees", async (t) => {
+  const { source, linked, open } = fixture(t);
+  const original = open(source);
+  for (const text of ["one", "two", "three"]) await original.createSession({ text });
+
+  const settings = { maxSessionEntries: 2 };
+  const reopened = open(linked, settings);
+  assert.equal(reopened.listSessions().length, 3);
+  settings.maxSessionEntries = 1;
+  assert.equal(reopened.listSessions().length, 3);
+  const id = await reopened.createSession({ text: "four" });
+  assert.deepEqual(
+    original.listSessions().map((entry) => entry.id),
+    [id]
+  );
 });
 
 test("detached worktrees can be removed without deleting a branch", async (t) => {
