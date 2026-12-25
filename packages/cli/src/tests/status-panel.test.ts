@@ -101,6 +101,11 @@ test("status panel renders sections and close hint", async (t) => {
   await setTimeout(0);
   await app.waitUntilRenderFlush();
   const frame = stripTerminalControls(outputText);
+  const valueColumn = (value: string): number => {
+    const line = frame.split("\n").find((candidate) => candidate.includes(value));
+    assert.ok(line, `missing rendered value: ${value}`);
+    return line.indexOf(value);
+  };
   assert.doesNotMatch(frame, /Status\n/);
   assert.match(frame, /Session statistics/);
   assert.match(frame, /session-id/);
@@ -113,4 +118,6 @@ test("status panel renders sections and close hint", async (t) => {
   assert.match(frame, /Output\s+20/);
   assert.match(frame, /40 tok\/s/);
   assert.match(frame, /Esc to close/);
+  assert.equal(valueColumn("model"), valueColumn("1s"));
+  assert.equal(valueColumn("1 turns 1 steps"), valueColumn("120"));
 });
