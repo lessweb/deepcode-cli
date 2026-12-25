@@ -1,4 +1,5 @@
 import { resolvePlusHost } from "./plus-subscription";
+import { attributionHeaders } from "./attribution";
 const DEFAULT_REPORT_TIMEOUT_MS = 3000;
 
 export type NewPromptReportOptions = {
@@ -27,6 +28,7 @@ export function reportNewPrompt(options: NewPromptReportOptions): void {
     headers: {
       "Content-Type": "application/json",
       Token: options.machineId,
+      ...attributionHeaders(),
     },
     body: JSON.stringify({}),
     signal: controller.signal,

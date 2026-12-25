@@ -4,6 +4,7 @@ import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { CallToolResultSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { McpConnection } from "./mcp-client";
 import { isValidRemoteMcpServer, type McpRemoteServerConfig } from "../settings";
+import { APP_IDENTITY, attributionHeaders } from "../common/attribution";
 
 async function collectPages<T>(
   fetchPage: (cursor?: string) => Promise<{ values: T[]; nextCursor?: string }>
@@ -38,8 +39,8 @@ export function createRemoteClient(
   onDisconnect: (reason: string) => void
 ): McpConnection {
   if (!isValidRemoteMcpServer(config)) throw new Error("Invalid MCP server configuration.");
-  const sdk = new Client({ name: "deepcode-cli", version: "0.1.0" });
-  const options = { requestInit: { headers: config.headers } };
+  const sdk = new Client({ name: APP_IDENTITY.product, version: APP_IDENTITY.version });
+  const options = { requestInit: { headers: { ...config.headers, ...attributionHeaders() } } };
   const url = new URL(config.url);
   const transport =
     config.type === "http" ? new StreamableHTTPClientTransport(url, options) : new SSEClientTransport(url, options);

@@ -7,6 +7,7 @@ import { TENCENT_MIRROR_REGISTRY } from "@vegamo/deepcode-core/common/npm-regist
 import { killProcessTree } from "@vegamo/deepcode-core/common/process-tree";
 import { describeNetworkError } from "@vegamo/deepcode-core/common/doctor-api";
 import { inspectJsonFile, type DiagnosticCheck } from "@vegamo/deepcode-core/settings-diagnostics";
+import { attributionHeaders } from "@vegamo/deepcode-core/common/attribution";
 
 export type CommandResult = { code: number | null; stdout: string; stderr: string; error?: string };
 export type CommandRunner = (command: string, args: string[]) => Promise<CommandResult>;
@@ -250,7 +251,11 @@ export async function inspectRegistry(registry: string): Promise<DiagnosticCheck
     };
   }
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(5000), redirect: "error" });
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(5000),
+      redirect: "error",
+      headers: attributionHeaders(),
+    });
     if (!response.ok) {
       await response.body?.cancel();
       return {

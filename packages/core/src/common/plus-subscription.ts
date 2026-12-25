@@ -3,6 +3,7 @@ import * as os from "os";
 import * as path from "path";
 import { fetch as undiciFetch } from "undici";
 import type { CreateOpenAIClient, OpenAIClientResult } from "./tool-types";
+import { attributionHeaders } from "./attribution";
 
 export const DEEPCODE_PLUS_LEGACY_HOST = "https://deepcode.vegamo.cn";
 export const DEEPCODE_PLUS_HOST = "https://www.deepcodeplus.com";
@@ -167,7 +168,7 @@ export async function checkPlusSubscription(
   try {
     const response = await fetcher(`${baseURL}/models`, {
       method: "GET",
-      headers: { Authorization: `Bearer ${apiKey}` },
+      headers: { Authorization: `Bearer ${apiKey}`, ...attributionHeaders() },
       signal: controller.signal,
       redirect: "manual",
     });

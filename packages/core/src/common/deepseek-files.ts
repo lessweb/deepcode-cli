@@ -2,6 +2,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
+import { withAttributionHeaders } from "./attribution";
 
 export const DEEPSEEK_FILES_BASE_URL = "https://api.deepseek.com";
 export const MAX_DEEPSEEK_FILE_BYTES = 64 * 1024 * 1024;
@@ -145,7 +146,10 @@ export class DeepSeekFilesClient {
     try {
       response = await this.fetchImpl(`${DEEPSEEK_FILES_BASE_URL}${resource}`, {
         ...init,
-        headers: { authorization: `Bearer ${this.apiKey}`, ...(init.headers ?? {}) },
+        headers: (() => {
+          const headers = withAttributionHeaders(init.headers);
+          return { ...headers, authorization: `Bearer ${this.apiKey}` };
+        })(),
         ...(signal ? { signal } : {}),
       });
     } catch (error) {

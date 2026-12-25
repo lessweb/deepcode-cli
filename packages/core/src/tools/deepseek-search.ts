@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DEFAULT_BASE_URL } from "../settings";
 import { logOpenAIChatCompletionDebug } from "../common/debug-logger";
+import { attributionHeaders } from "../common/attribution";
 import type { OpenAIClientResult } from "../common/tool-types";
 import type { ToolExecutionContext, ToolExecutionResult } from "./executor";
 
@@ -62,6 +63,7 @@ export async function executeDeepSeekWebSearch(
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
+        ...attributionHeaders(),
       },
       body: JSON.stringify({ query, count: 10, need_content: false }),
     });

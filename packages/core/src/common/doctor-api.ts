@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { Agent, fetch as undiciFetch } from "undici";
+import { withAttributionHeaders } from "./attribution";
 
 export type ModelsProbe = {
   outcome: "available" | "authentication" | "forbidden" | "unavailable";
@@ -45,6 +46,7 @@ export async function probeModels(options: {
     fetch: (url, init) =>
       undiciFetch(typeof url === "string" || url instanceof URL ? url : url.url, {
         ...init,
+        headers: withAttributionHeaders(init?.headers),
         dispatcher: agent,
         redirect: "manual",
       } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>,

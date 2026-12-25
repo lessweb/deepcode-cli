@@ -13,6 +13,7 @@ import {
 } from "../common/plus-subscription";
 import { readDeepcodePlusSettings } from "../settings";
 import { reportNewPrompt } from "../common/telemetry";
+import { userAgent } from "../common/attribution";
 
 const routes = [
   [undefined, "https://deepcode.vegamo.cn", "https://deepcode.vegamo.cn"],
@@ -45,7 +46,11 @@ for (const [key, host, llmHost] of routes) {
     }
     const fetch = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
       assert.equal(url, `${host}/api/plugin/new`);
-      assert.deepEqual(init.headers, { "Content-Type": "application/json", Token: "test-machine" });
+      assert.deepEqual(init.headers, {
+        "Content-Type": "application/json",
+        Token: "test-machine",
+        "user-agent": userAgent(),
+      });
       return new Response("{}");
     });
     reportNewPrompt({ enabled: true, machineId: "test-machine", plusApiKey: key });

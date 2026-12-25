@@ -1,6 +1,7 @@
 import { DEFAULT_BASE_URL } from "../settings";
 import { executeDeepSeekWebSearch } from "./deepseek-search";
 import { resolvePlusHost } from "../common/plus-subscription";
+import { attributionHeaders } from "../common/attribution";
 import { bindProcessAbort } from "../common/process-abort";
 import { buildThinkingRequestOptions } from "../common/openai-thinking";
 import { randomUUID } from "crypto";
@@ -369,6 +370,7 @@ async function runDefaultWebSearchRequest(
         "Content-Type": "application/json",
         Token: machineId,
         ...(plusApiKey ? { "PLUS-API-KEY": plusApiKey } : {}),
+        ...attributionHeaders(),
       },
       body: JSON.stringify({ query }),
     });

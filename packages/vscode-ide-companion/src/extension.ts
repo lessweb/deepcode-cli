@@ -22,6 +22,7 @@ import {
   type ResolvedDeepcodingSettings,
   type SettingsTrace,
   setShellIfWindows,
+  withAttributionHeaders,
 } from "@vegamo/deepcode-core";
 import { getNonce, isAllowedExternalUrl } from "./utils.js";
 import { ApiKeySetupController } from "./api-key-setup.js";
@@ -653,6 +654,7 @@ export class DeepCodeViewProvider implements vscode.WebviewViewProvider {
     const client = new OpenAI({
       apiKey,
       baseURL: baseURL || undefined,
+      fetch: (url, init) => fetch(url, { ...init, headers: withAttributionHeaders(init?.headers) }),
     });
 
     return {
