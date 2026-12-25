@@ -52,17 +52,29 @@ function Rule({ width }: { width: number }): React.ReactElement {
   return <Text dimColor>{RULE.repeat(Math.max(1, width))}</Text>;
 }
 
-function Row({ label, value, width }: { label: string; value: string; width: number }): React.ReactElement {
-  const labelWidth = Math.min(Math.max(12, Math.floor(width * 0.45)), Math.max(1, width - 2));
-  const valueWidth = Math.max(1, width - labelWidth - 1);
+function Row({
+  label,
+  value,
+  width,
+  labelWidth,
+  alignValue,
+}: {
+  label: string;
+  value: string;
+  width: number;
+  labelWidth?: number;
+  alignValue?: "left" | "right";
+}): React.ReactElement {
+  const resolvedLabelWidth = Math.min(labelWidth ?? Math.max(12, Math.floor(width * 0.45)), Math.max(1, width - 2));
+  const valueWidth = Math.max(1, width - resolvedLabelWidth - 1);
   return (
     <Box width={width}>
-      <Box width={labelWidth}>
+      <Box width={resolvedLabelWidth} marginRight={1}>
         <Text dimColor wrap="truncate-end">
           {label}
         </Text>
       </Box>
-      <Box width={valueWidth}>
+      <Box width={valueWidth} justifyContent={alignValue === "right" ? "flex-end" : "flex-start"}>
         <Text wrap="truncate-end">{value}</Text>
       </Box>
     </Box>
@@ -74,31 +86,45 @@ function Section({
   title,
   titleValue,
   rows,
+  labelWidth,
+  alignValues = false,
 }: {
   width: number;
-  title: string;
+  title?: string;
   titleValue?: string;
   rows: Array<{ label: string; value: string }>;
+  labelWidth?: number;
+  alignValues?: boolean;
 }): React.ReactElement {
+  const titleValueWidth = titleValue ? Math.min(Math.max(1, width - 1), titleValue.length + 1) : 0;
+  const titleWidth = titleValue ? Math.max(1, width - titleValueWidth) : width;
   return (
     <Box flexDirection="column" width={width}>
-      <Box width={width}>
-        <Box width={titleValue ? Math.max(1, width - titleValue.length - 1) : width}>
-          <Text bold color={THEME_COLOR} wrap="truncate-end">
-            {title}
-          </Text>
-        </Box>
-        {titleValue ? (
-          <Box width={Math.max(1, titleValue.length + 1)}>
-            <Text dimColor wrap="truncate-end">
-              {` ${titleValue}`}
+      {title ? (
+        <Box width={width}>
+          <Box width={titleWidth}>
+            <Text bold color={THEME_COLOR} wrap="truncate-end">
+              {title}
             </Text>
           </Box>
-        ) : null}
-      </Box>
+          {titleValue ? (
+            <Box width={titleValueWidth} justifyContent="flex-end">
+              <Text dimColor wrap="truncate-end">
+                {` ${titleValue}`}
+              </Text>
+            </Box>
+          ) : null}
+        </Box>
+      ) : null}
       <Rule width={width} />
       {rows.map((row) => (
-        <Row key={row.label} width={width} {...row} />
+        <Row
+          key={row.label}
+          width={width}
+          labelWidth={labelWidth}
+          alignValue={alignValues ? "right" : "left"}
+          {...row}
+        />
       ))}
     </Box>
   );
@@ -181,7 +207,7 @@ export const StatusPanel = React.memo(function StatusPanel({
       </Box>
       <Section
         width={panelWidth}
-        title="Status"
+        labelWidth={14}
         rows={[
           { label: "Model", value: valueOrDash(modelValue) },
           { label: "Directory", value: valueOrDash(directory) },
@@ -192,7 +218,13 @@ export const StatusPanel = React.memo(function StatusPanel({
       />
       {activityRows.length > 0 ? (
         <Box marginTop={1} width={panelWidth}>
-          <Section width={panelWidth} title="Session statistics" titleValue={activityTitleValue} rows={activityRows} />
+          <Section
+            width={panelWidth}
+            title="Session statistics"
+            titleValue={activityTitleValue}
+            rows={activityRows}
+            alignValues
+          />
         </Box>
       ) : null}
       {usageRows.length > 0 ? (
@@ -202,10 +234,11 @@ export const StatusPanel = React.memo(function StatusPanel({
             title="Token usage"
             titleValue={usageTotal === undefined ? undefined : formatTokens(usageTotal)}
             rows={usageRows}
+            alignValues
           />
         </Box>
       ) : null}
-      <Box width={panelWidth}>
+      <Box width={panelWidth} marginTop={1}>
         <Text dimColor wrap="truncate-end">
           Esc to close
         </Text>

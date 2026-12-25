@@ -101,7 +101,12 @@ test("status panel renders sections and close hint", async (t) => {
   await setTimeout(0);
   await app.waitUntilRenderFlush();
   const frame = stripTerminalControls(outputText);
+  assert.doesNotMatch(frame, /Status\n/);
   assert.match(frame, /Session statistics/);
+  assert.match(frame, /session-id/);
+  assert.match(frame, /LLM time\s+1s/);
+  assert.match(frame, /Tokens per second \(TPS\)\s+40 tok\/s/);
   assert.match(frame, /Token usage/);
+  assert.match(frame, /120 tok/);
   assert.match(frame, /Esc to close/);
 });
