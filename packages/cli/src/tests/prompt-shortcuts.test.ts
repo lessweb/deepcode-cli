@@ -35,6 +35,85 @@ function prompt(overrides: Partial<React.ComponentProps<typeof PromptInput>> = {
   });
 }
 
+test("space selects the exact slash command even when a different skill is highlighted", async (t) => {
+  const skill = { name: "planner", path: "/skills/planner/SKILL.md", description: "Planner" };
+  const plans: boolean[] = [];
+  const submissions: PromptSubmission[] = [];
+  const h = await terminal(
+    t,
+    prompt({
+      skills: [skill],
+      onPlanModeChange: (enabled) => plans.push(enabled),
+      onSubmit: (s) => void submissions.push(s),
+    }),
+    120
+  );
+  await h.send("/plan");
+  assert.match(h.frame(), /> \/planner/);
+  await h.send(" ");
+  assert.deepEqual(plans, [true]);
+  assert.equal(submissions.length, 0);
+
+  await h.send("/planner");
+  await h.send(" ");
+  await h.send("task");
+  await h.send("\r");
+  assert.equal(submissions[0]?.text, "task");
+  assert.deepEqual(submissions[0]?.selectedSkills, [skill]);
+});
+
+test("Enter and Tab still select the highlighted command from a partial name", async (t) => {
+  const plans: boolean[] = [];
+  const h = await terminal(t, prompt({ onPlanModeChange: (enabled) => plans.push(enabled) }), 120);
+  for (const key of ["\r", "\t"]) {
+    await h.send("/pla");
+    await h.send(key);
+  }
+  assert.deepEqual(plans, [true, true]);
+});
+
+test("space opens the mode menu for /raw", async (t) => {
+  const h = await terminal(t, prompt(), 120);
+  await h.send("/raw");
+  await h.send(" ");
+  await h.waitForFrame(/Select mode/);
+});
+
+test("space stays in the draft for non-exact slash input or a cursor inside a command", async (t) => {
+  const submissions: PromptSubmission[] = [];
+  const h = await terminal(t, prompt({ onSubmit: (s) => void submissions.push(s) }), 120);
+  for (const text of ["/", "/pla", "/pla n", "/plan1", "/PLAN"]) {
+    await h.send(text);
+    await h.send(" ");
+    await h.send("\r");
+    assert.equal(submissions.at(-1)?.text, text + " ");
+  }
+  await h.send("/plan");
+  await h.send("\x1b[D");
+  await h.send(" ");
+  await h.send("\r");
+  assert.equal(submissions.at(-1)?.text, "/pla n");
+});
+
+test("space keeps unavailable slash commands as text while busy", async (t) => {
+  const h = await terminal(t, prompt({ busy: true, onPlanModeChange: () => assert.fail() }), 120);
+  await h.send("/plan");
+  await h.send(" ");
+  await h.send("task");
+  assert.match(h.frame(), /\/plan task/);
+});
+
+test("pasting a space after /plan preserves the one-shot plan submission", async (t) => {
+  const submissions: PromptSubmission[] = [];
+  const h = await terminal(t, prompt({ onSubmit: (s) => void submissions.push(s) }), 120);
+  await h.send("/plan");
+  await h.send("\x1b[200~ \x1b[201~");
+  await h.send("task");
+  await h.send("\r");
+  assert.equal(submissions[0]?.text, "task");
+  assert.equal(submissions[0]?.planMode, true);
+});
+
 test("empty prompt toggles shortcuts below the input without changing the draft or undo history", async (t) => {
   const submissions: PromptSubmission[] = [];
   const h = await terminal(t, prompt({ onSubmit: (s) => void submissions.push(s) }), 120);

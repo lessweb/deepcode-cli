@@ -645,8 +645,9 @@ export const PromptInput = React.memo(function PromptInput({
           setMenuIndex((idx) => (idx + 1) % slashMenu.length);
           return;
         }
-        if (key.tab || returnAction === "submit") {
-          const selected = slashMenu[menuIndex];
+        const selectBySpace = input === " " && noModifier && buffer.cursor === buffer.text.length;
+        if (selectBySpace || key.tab || returnAction === "submit") {
+          const selected = selectBySpace ? findExactSlashCommand(slashMenu, buffer.text) : slashMenu[menuIndex];
           if (selected) {
             handleSlashSelection(selected);
             return;
