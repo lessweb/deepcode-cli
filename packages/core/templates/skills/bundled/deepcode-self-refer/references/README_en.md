@@ -75,6 +75,8 @@ Skills are discovered from these locations, in priority order:
 | `/plan`          | Enter Plan Mode or submit a planning request with `/plan <task>` |
 | `/new`           | Start a fresh conversation                              |
 | `/resume`        | Choose a previous conversation to continue              |
+| `/subagents`     | Switch between the main agent and its subagents         |
+| `/worktree`      | Start or resume a session in a Git worktree             |
 | `/fork`          | Fork the current conversation     |
 | `/continue`      | Continue the active conversation or pick one to resume  |
 | `/compact`       | Manually compact the current conversation context      |
@@ -92,10 +94,15 @@ Skills are discovered from these locations, in priority order:
 
 | Key              | Action                                                   |
 |------------------|----------------------------------------------------------|
+| `?`              | Toggle shortcut help                                      |
 | `Enter`          | Send the prompt                                          |
 | `Shift+Tab`      | Switch between Plan Mode and Default Mode                |
 | `Shift+Enter`    | Insert a newline (also `Ctrl+J`)                         |
 | `Ctrl+V`         | Paste an image from the clipboard (`Alt+V` on Windows)    |
+| `Ctrl+G`         | Edit the prompt in an external editor                     |
+| `Ctrl+O`         | Expand or collapse pasted text, toggle image previews, or view process output |
+| `Ctrl+W`         | Delete the word before the cursor                         |
+| `Ctrl+-` / `Ctrl+Shift+-` | Undo or redo edits to the prompt                 |
 | `Ctrl+Y`         | Copy input text to clipboard       |
 | `Ctrl+R`         | Search user input in the current and previous sessions   |
 | `Esc`            | Interrupt the current model turn                         |
