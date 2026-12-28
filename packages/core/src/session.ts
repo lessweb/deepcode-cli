@@ -656,12 +656,13 @@ export class SessionManager {
     this.onSessionEntryUpdated = options.onSessionEntryUpdated;
     this.onLlmStreamProgress = options.onLlmStreamProgress;
     this.onLlmRetry = options.onLlmRetry;
-    this.onMcpStatusChanged = options.onMcpStatusChanged;
     this.onProcessStdout = options.onProcessStdout;
     this.nonInteractive = options.nonInteractive === true;
     this.loadSharp = options.loadSharp;
     this.writeFile = options.writeFile;
     this.mcpManager.prepare(this.getResolvedSettings().mcpServers);
+    // prepare() emits synchronously, before callers can access the new SessionManager.
+    this.onMcpStatusChanged = options.onMcpStatusChanged;
     this.messageConverter = new OpenAIMessageConverter({
       renderInitPrompt: () => this.renderInitCommandPrompt(),
     });

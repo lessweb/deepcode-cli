@@ -1435,8 +1435,10 @@ rl.on("line", (line) => {
   manager.dispose();
 });
 
-test("SessionManager reports configured MCP servers as starting before initialization", () => {
+test("SessionManager exposes starting MCP status without notifying listeners during construction", async (t) => {
   const workspace = createTempDir("deepcode-mcp-configured-workspace-");
+  const mcpServers = { probe: { command: process.execPath, args: ["-e", "process.exit(1)"] } };
+  const notifications: string[] = [];
   const manager = new SessionManager({
     projectRoot: workspace,
     createOpenAIClient: () => ({
@@ -1444,19 +1446,19 @@ test("SessionManager reports configured MCP servers as starting before initializ
       model: "test-model",
       thinkingEnabled: false,
     }),
-    getResolvedSettings: () => ({
-      model: "test-model",
-      mcpServers: {
-        playwright: { command: "npx", args: ["@playwright/mcp@latest"] },
-      },
-    }),
+    getResolvedSettings: () => ({ model: "test-model", mcpServers }),
     renderMarkdown: (text) => text,
     onAssistantMessage: () => {},
+    onMcpStatusChanged: () => {
+      notifications.push(manager.getMcpStatus()[0].status);
+    },
   });
+  t.after(() => manager.dispose());
 
+  assert.deepEqual(notifications, []);
   assert.deepEqual(manager.getMcpStatus(), [
     {
-      name: "playwright",
+      name: "probe",
       status: "starting",
       connected: false,
       toolCount: 0,
@@ -1467,6 +1469,9 @@ test("SessionManager reports configured MCP servers as starting before initializ
       resources: [],
     },
   ]);
+
+  await manager.initMcpServers(mcpServers);
+  assert.deepEqual(notifications, ["failed"]);
 });
 
 test("SessionManager reports MCP startup stderr on failure", async () => {
