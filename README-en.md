@@ -27,7 +27,7 @@ npm install -g @vegamo/deepcode-cli
 
 Run `deepcode` inside any project directory to get started.
 
-![intro2](resources/intro3.png)
+![intro4](resources/intro4.png)
 
 ## Configuration
 

@@ -361,13 +361,19 @@ validatePacklist(
   { label: "cd packages/cli && npm pack --dry-run --json --ignore-scripts" }
 );
 
-// Copy README.md and LICENSE into dist/
+// npm displays the README outside the repository, without the resources directory.
+const resourcesUrl = "https://raw.githubusercontent.com/lessweb/deepcode-cli/main/resources/";
 for (const file of ["README.md", "LICENSE"]) {
   const src = join(root, file);
   const dest = join(distDir, file);
   if (existsSync(src)) {
     if (!dryRun) {
-      copyFileSync(src, dest);
+      if (file === "README.md") {
+        const readme = readFileSync(src, "utf8").replaceAll("](resources/", `](${resourcesUrl}`);
+        writeFileSync(dest, readme);
+      } else {
+        copyFileSync(src, dest);
+      }
     }
     log(`  Copied ${file} → dist/`);
   } else {
@@ -381,6 +387,7 @@ const distPackageJson = {
   version: version,
   description: cliPkg.description,
   license: cliPkg.license,
+  repository: cliPkg.repository,
   type: "module",
   main: "cli.js",
   bin: {
