@@ -3,8 +3,7 @@ import { Box, Text } from "ink";
 import type { SkillInfo } from "@vegamo/deepcode-core";
 import type { ResolvedDeepcodingSettings } from "@vegamo/deepcode-core";
 import { buildSlashCommands, BUILTIN_SLASH_COMMANDS, formatSlashCommandDescription } from "../core/slash-commands";
-import { ThemedGradient } from "./ThemedGradient";
-import { AsciiLogo } from "../ascii-art";
+import { renderWelcomeLogo, welcomeLogoLines } from "../ascii-art";
 import { useAppContext } from "../contexts";
 import { formatHomeRelativePath } from "../core/display-path";
 import { getClipboardPasteShortcutLabel } from "../../utils/clipboard-paste-shortcut";
@@ -18,7 +17,8 @@ type WelcomeScreenProps = {
   width: number;
 };
 
-const TITLE_PANEL_WIDTH = 70;
+const LOGO_WIDTH = welcomeLogoLines[0].length;
+const PANEL_WIDTH = LOGO_WIDTH + 4;
 const PANEL_CONTENT_HEIGHT = 8;
 
 const shortcutTips = () => [
@@ -35,10 +35,10 @@ export function WelcomeScreen({ projectRoot, settings, skills, width }: WelcomeS
   const { version } = useAppContext();
   const tips = useMemo(() => buildWelcomeTips(skills), [skills]);
   const [tipIndex] = useState(() => randomTipIndex(tips.length));
-  const compact = width < TITLE_PANEL_WIDTH + 42;
+  const compact = width < 112;
   const cwd = formatHomeRelativePath(projectRoot);
   const tip = tips[Math.min(tipIndex, Math.max(0, tips.length - 1))] ?? tips[0];
-  const panelWidth = compact ? undefined : Math.min(width, 72);
+  const panelWidth = compact ? undefined : PANEL_WIDTH;
 
   return (
     // Static output does not inherit the terminal width; constrain it before clipping the logo.
@@ -46,8 +46,8 @@ export function WelcomeScreen({ projectRoot, settings, skills, width }: WelcomeS
       <Box flexDirection="column" width={panelWidth}>
         <Box flexDirection="column" paddingX={1}>
           <Box flexDirection="column" justifyContent="center" paddingX={1} overflowX="hidden">
-            <Box justifyContent="center" width={TITLE_PANEL_WIDTH} flexShrink={0}>
-              <ThemedGradient>{AsciiLogo}</ThemedGradient>
+            <Box width={LOGO_WIDTH} flexShrink={0}>
+              <Text>{renderWelcomeLogo()}</Text>
             </Box>
           </Box>
 

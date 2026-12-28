@@ -1,13 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import * as os from "os";
 import * as path from "path";
 import React from "react";
 import { Box, Static, renderToString } from "ink";
 import stringWidth from "string-width";
 import { resolveSettingsSources } from "../../../core/src/settings";
 import { buildWelcomeTips, formatHomeRelativePath } from "../ui";
-import { AsciiLogo } from "../ui/ascii-art";
+import { welcomeLogoLines } from "../ui/ascii-art";
 import { WelcomeScreen } from "../ui/views/WelcomeScreen";
 import { stripTerminalControls } from "./terminal-output";
 
@@ -22,7 +21,7 @@ test("welcome logo clips its right edge without wrapping in narrow terminals", (
     const logo = output.split(/\n\s*╭─/)[0].trim();
     assert.deepEqual(
       logo.split("\n").map((line) => line.trim()),
-      AsciiLogo.split("\n").map((line) => line.slice(0, width - 3).trim()),
+      welcomeLogoLines.map((line) => line.slice(0, width - 3).trim()),
       `terminal width: ${width}`
     );
   }
@@ -50,11 +49,11 @@ test("static welcome output stays within the terminal width and keeps the settin
       assert.ok(stringWidth(line) <= width, `terminal width: ${width}, line: ${line}`);
     }
 
-    const panelWidth = width < 112 ? width : 72;
+    const panelWidth = width < 112 ? width : 76;
     const panelTop = lines.findIndex((line) => line.startsWith(" ╭─"));
     assert.deepEqual(
       lines.slice(0, panelTop).filter((line) => line.trim()),
-      AsciiLogo.split("\n").map((line) => `  ${line.slice(0, panelWidth - 3)}`.trimEnd()),
+      welcomeLogoLines.map((line) => `  ${line.slice(0, panelWidth - 3)}`.trimEnd()),
       `logo at terminal width: ${width}`
     );
     assert.equal(lines[panelTop], ` ╭${"─".repeat(panelWidth - 4)}╮`);
