@@ -30,7 +30,7 @@ test("welcome logo clips its right edge without wrapping in narrow terminals", (
 test("static welcome output stays within the terminal width and keeps the settings panel aligned", () => {
   const settings = resolveSettingsSources({}, {}, { model: "deepseek-flash", baseURL: "https://example.com" }, {});
   const projectRoot = path.resolve("/tmp");
-  for (const width of [40, 60, 62, 70, 72, 73, 74, 80, 111, 112, 120]) {
+  for (const width of [40, 60, 62, 70, 72, 73, 74, 75, 76, 77, 80, 108, 111, 112, 120]) {
     const output = stripTerminalControls(
       renderToString(
         React.createElement(
@@ -49,7 +49,7 @@ test("static welcome output stays within the terminal width and keeps the settin
       assert.ok(stringWidth(line) <= width, `terminal width: ${width}, line: ${line}`);
     }
 
-    const panelWidth = width < 112 ? width : 76;
+    const panelWidth = Math.min(width, 76);
     const panelTop = lines.findIndex((line) => line.startsWith(" ╭─"));
     assert.deepEqual(
       lines.slice(0, panelTop).filter((line) => line.trim()),

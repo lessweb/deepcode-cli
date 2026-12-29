@@ -38,7 +38,7 @@ export function WelcomeScreen({ projectRoot, settings, skills, width }: WelcomeS
   const compact = width < 112;
   const cwd = formatHomeRelativePath(projectRoot);
   const tip = tips[Math.min(tipIndex, Math.max(0, tips.length - 1))] ?? tips[0];
-  const panelWidth = compact ? undefined : PANEL_WIDTH;
+  const panelWidth = Math.min(width, PANEL_WIDTH);
 
   return (
     // Static output does not inherit the terminal width; constrain it before clipping the logo.
