@@ -7,6 +7,8 @@ import {
   type PlusSubscriptionStatus,
 } from "@vegamo/deepcode-core/common/plus-subscription";
 import { inspectRuntime, inspectUpdates } from "./doctor-system";
+import { getClaudeMemMcpPresets } from "./common/claude-mem";
+import { createConfiguredClaudeMemClient } from "./common/cli-config";
 import { getCliVersion } from "./utils/version";
 
 export type DoctorSection = { name: string; checks: DiagnosticCheck[] };
@@ -195,6 +197,60 @@ export async function inspectApi(
   return checks;
 }
 
+export async function inspectClaudeMem(
+  options: {
+    projectRoot?: string;
+    env?: NodeJS.ProcessEnv;
+  } = {}
+): Promise<DiagnosticCheck[]> {
+  const presets = getClaudeMemMcpPresets();
+  const stdioCmd = `${presets.stdio.config.type === "stdio" || presets.stdio.config.type === undefined ? presets.stdio.config.command : "npx"} ${(presets.stdio.config.type === "stdio" || presets.stdio.config.type === undefined ? (presets.stdio.config.args ?? []) : []).join(" ")}`;
+  const hostedUrl =
+    presets.hosted.config.type === "http" || presets.hosted.config.type === "sse"
+      ? presets.hosted.config.url
+      : "https://cmem.ai/api/mcp";
+  try {
+    const client = createConfiguredClaudeMemClient({
+      projectRoot: options.projectRoot,
+      env: options.env,
+    });
+    if (!client.isEnabled()) {
+      return [
+        {
+          status: "SKIP",
+          name: "Claude-Mem",
+          detail: `Disabled by default (opt in via ~/.deepcode/cli.json or DEEPCODE_CLAUDE_MEM_ENABLED=true; pinned MCP presets: ${stdioCmd} | ${hostedUrl}).`,
+        },
+      ];
+    }
+    const res = await client.health();
+    if (res.ok) {
+      return [
+        {
+          status: "PASS",
+          name: "Claude-Mem",
+          detail: `Local worker reachable (project=${client.getLockedProject() ?? "unset"}).`,
+        },
+      ];
+    }
+    return [
+      {
+        status: "WARN",
+        name: "Claude-Mem",
+        detail: "Worker is offline or unreachable; continuing without memory.",
+      },
+    ];
+  } catch {
+    return [
+      {
+        status: "WARN",
+        name: "Claude-Mem",
+        detail: "Invalid Claude-Mem configuration; integration remains disabled.",
+      },
+    ];
+  }
+}
+
 export function formatDoctorReport(sections: DoctorSection[], secrets: Iterable<string>): string {
   const lines = ["Deep Code doctor", ""];
   for (const section of sections) {
@@ -231,10 +287,11 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<number> {
       };
     }
   };
-  const [runtime, api, updates] = await Promise.all([
+  const [runtime, api, updates, memory] = await Promise.all([
     safe("Runtime", () => inspectRuntime({ projectRoot, home, version })),
     safe("API access", () => inspectApi(inspection)),
     safe("Updates", () => inspectUpdates({ home })),
+    safe("Memory", () => inspectClaudeMem({ projectRoot, env: options.env })),
   ]);
   const sections = [
     runtime,
@@ -242,6 +299,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<number> {
     { name: "Effective settings", checks: effectiveSettingsChecks(inspection) },
     api,
     updates,
+    memory,
   ];
   process.stdout.write(formatDoctorReport(sections, inspection.secrets));
   return sections.some((section) => section.checks.some((check) => check.status === "FAIL")) ? 1 : 0;

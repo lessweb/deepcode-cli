@@ -9,6 +9,7 @@ import {
   type SessionMessage,
 } from "@vegamo/deepcode-core";
 import { buildExecPrompt, type ExecInputStream } from "./exec-input";
+import { resolveClaudeMemMcpServers } from "./common/cli-config";
 import { writeStderrLine, writeStdoutLine } from "./utils/stdio-helpers";
 import { formatSessionMessageJson } from "./session-message-json";
 
@@ -100,7 +101,7 @@ export async function runExecMode(
       options.settingsFile
     );
     if (target && targetId) manager.setActiveSessionId(targetId);
-    await manager.initMcpServers(settings.mcpServers);
+    await manager.initMcpServers(resolveClaudeMemMcpServers(settings.mcpServers));
     if (interrupted) {
       return 130;
     }
