@@ -65,6 +65,29 @@ test("isRetryableLlmError recognizes recoverable HTTP and transport failures", (
   assert.equal(isRetryableLlmError(new LlmStreamDisconnectedError()), true);
 });
 
+test("HTTP error status takes precedence over transport words in provider messages", () => {
+  const rejected = [
+    Object.assign(new Error('Invalid tool name "socket"'), { status: 400 }),
+    Object.assign(new Error("WebSocket authentication failed"), { status: 401 }),
+    Object.assign(new Error("The requested socket tool is forbidden"), { status: 403 }),
+    Object.assign(new Error("Model timed out is not a valid model name"), { status: 404 }),
+    new Error("Connection error", {
+      cause: Object.assign(new Error("Invalid socket argument"), { status: 422 }),
+    }),
+  ];
+  for (const error of rejected) {
+    assert.equal(isRetryableLlmError(error), false, error.message);
+  }
+
+  // A wrapper without an HTTP status must not hide a genuine transient response.
+  assert.equal(
+    isRetryableLlmError(new Error("Provider error", { cause: Object.assign(new Error("Busy"), { status: 429 }) })),
+    true
+  );
+  assert.equal(isRetryableLlmError(new Error("socket hang up")), true);
+  assert.equal(isRetryableLlmError(Object.assign(new Error("socket timeout"), { status: 503 })), true);
+});
+
 test("waitForLlmRetry can be interrupted", async () => {
   const controller = new AbortController();
   const waiting = waitForLlmRetry(60_000, controller.signal);

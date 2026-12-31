@@ -170,3 +170,35 @@ test("cancelling while queued closes the SSE body immediately without retrying",
   await stream.advance(600_000);
   assert.deepEqual(stream.retries, []);
 });
+
+test("a provider HTTP 400 containing a tool name is surfaced without a retry", async (t) => {
+  let requests = 0;
+  const client = new OpenAI({
+    apiKey: "test",
+    fetch: async () => {
+      requests++;
+      return new Response(
+        JSON.stringify({ error: { message: 'Invalid tool name "socket"', type: "invalid_request_error" } }),
+        {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        }
+      );
+    },
+  });
+  const manager = new SessionManager({
+    projectRoot: process.cwd(),
+    createOpenAIClient: () => ({ client, model: "test", thinkingEnabled: false }),
+    getResolvedSettings: () => ({ model: "test" }),
+    renderMarkdown: (text) => text,
+    onAssistantMessage: () => {},
+    onLlmRetry: () => assert.fail("An invalid request must not be retried"),
+  });
+  t.after(() => manager.dispose());
+
+  await assert.rejects((manager as any).createChatCompletionStream(client, { model: "test", messages: [] }), {
+    status: 400,
+    message: /Invalid tool name/,
+  });
+  assert.equal(requests, 1);
+});
