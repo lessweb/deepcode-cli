@@ -75,29 +75,29 @@ export function isRetryableLlmError(error: unknown): boolean {
 
   const details = getLlmErrorDetails(error);
   const pending = [details];
+  let retryableTransportError = false;
   while (pending.length > 0) {
     const detail = pending.shift()!;
-    if (
-      detail.status === 408 ||
-      detail.status === 409 ||
-      detail.status === 429 ||
-      (detail.status !== undefined && detail.status >= 500 && detail.status <= 599)
-    ) {
-      return true;
+    // An HTTP error response classifies the request more reliably than text.
+    // Providers may echo tool names such as "socket" in invalid-request errors,
+    // and a wrapper may say "connection error" while carrying that response.
+    // Defer transport heuristics until we've inspected the whole cause chain.
+    if (detail.status !== undefined && detail.status >= 400 && detail.status <= 599) {
+      return detail.status === 408 || detail.status === 409 || detail.status === 429 || detail.status >= 500;
     }
     if (detail.code && RETRYABLE_NETWORK_CODES.has(detail.code.toUpperCase())) {
-      return true;
+      retryableTransportError = true;
     }
     if (
       /(?:connection (?:error|reset|refused|closed)|fetch failed|network error|socket|timed? ?out|premature close|websocket.*closed)/i.test(
         `${detail.name} ${detail.message}`
       )
     ) {
-      return true;
+      retryableTransportError = true;
     }
     pending.push(...(detail.causes ?? []));
   }
-  return false;
+  return retryableTransportError;
 }
 
 export function waitForLlmRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
